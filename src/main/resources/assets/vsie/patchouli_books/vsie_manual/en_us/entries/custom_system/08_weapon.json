@@ -1,0 +1,28 @@
+{
+  "name": "08 · Configure a Fixed Weapon",
+  "icon": "minecraft:dispenser",
+  "category": "vsie:custom_system",
+  "sortnum": 8,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "How It Differs",
+      "text": "Fixed weapons follow their mounting direction rather than providing independent turret yaw/pitch. Models and firepoints attach under root. Set the display name and HUD short name, then choose energy or non-energy mode. The corresponding firing parameters match the previous section."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "How It Differs",
+      "text": "Do not add turret/cannon groups merely to make a fixed weapon."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Muzzles and Linking",
+      "text": "Add firepoint1, firepoint2, and further points as needed, position each muzzle, and set the interval. Check their directions before configuring projectile appearance and muzzle effects. After placement, follow the Control Seat chapter to connect the device."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Muzzles and Linking",
+      "text": "Custom appearance neither links it automatically nor replaces its energy/ammunition requirements."
+    }
+  ]
+}

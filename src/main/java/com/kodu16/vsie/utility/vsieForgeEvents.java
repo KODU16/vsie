@@ -38,6 +38,7 @@ public class vsieForgeEvents {
     @SubscribeEvent
     public static void onAddReloadListeners(AddReloadListenerEvent event) {
         event.addListener(new ThrusterFuelManager());
+        // Ice cream flavors are matched directly from basin contents and need no reload listener.
     }
 
     // Function: sync thruster fuel data for client HUDs and particle rendering when a player logs in.

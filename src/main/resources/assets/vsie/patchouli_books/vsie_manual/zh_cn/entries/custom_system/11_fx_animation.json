@@ -1,0 +1,18 @@
+{
+  "name": "11 · 动画、开火与尾焰特效",
+  "icon": "minecraft:blaze_powder",
+  "category": "vsie:custom_system",
+  "sortnum": 11,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "绑定开火动画",
+      "text": "针对geckolib model，制作一个animation.json（尽量使用动画帧制作，目前对molang帧的支持并不完善），把 Blockbench 导出的 .animation.json 放到对应资源目录，在设备属性点击“选择开火动画”，选择文件及其中的动画名。一个文件可能包含多个动画，文件路径和动画名都要匹配。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Photon 点特效",
+      "text": "发射点和推进器点可绑定 Photon 特效，设置特效缩放与 XYZ 旋转；弹射物也有独立的特效设置。模型、动画和 Photon 特效可以分别配置。"
+    }
+  ]
+}

@@ -159,6 +159,8 @@ public class ControlSeatWarpSelectionScreen extends CrispScreen {
             return;
         }
 
+        // CrispScreen renders controls only; place the world dimmer below this screen's widgets.
+        renderBackground(guiGraphics, mouseX, mouseY, partialTick);
         super.render(guiGraphics, mouseX, mouseY, partialTick);
 
         int headerY = getListStartY(getVisibleCount()) - HEADER_HEIGHT;

@@ -1,0 +1,4 @@
+newmtl texture_1
+Kd 1 1 1
+Ka 0 0 0
+map_Kd vsie:block/ammo_box

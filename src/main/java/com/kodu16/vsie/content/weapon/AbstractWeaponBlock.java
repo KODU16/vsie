@@ -3,7 +3,6 @@ package com.kodu16.vsie.content.weapon;
 
 import com.kodu16.vsie.content.weapon.server.WeaponContainerMenu;
 import com.kodu16.vsie.foundation.ServerShipUtils;
-import com.mojang.logging.LogUtils;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.network.chat.Component;
@@ -18,7 +17,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.NotNull;
-import org.slf4j.Logger;
 
 
 import net.minecraft.core.BlockPos;
@@ -138,9 +136,6 @@ public abstract class AbstractWeaponBlock extends DirectionalBlock implements En
     protected @NotNull InteractionResult useWithoutItem(@NotNull BlockState state, @NotNull Level level, @NotNull BlockPos pos, @NotNull Player player, @NotNull BlockHitResult hit) {
         if (!level.isClientSide)
         {
-            Logger LOGGER = LogUtils.getLogger();
-            LOGGER.info("weapon right-clicked at {} by {}, BE = {}", pos, player.getName().getString(),
-                    level.getBlockEntity(pos));
             BlockEntity be = level.getBlockEntity(pos);
             if (be instanceof AbstractWeaponBlockEntity weapon && player instanceof ServerPlayer serverPlayer) {
                 // 功能：NeoForge 1.21.1 改为通过 ServerPlayer#openMenu 打开服务端菜单。

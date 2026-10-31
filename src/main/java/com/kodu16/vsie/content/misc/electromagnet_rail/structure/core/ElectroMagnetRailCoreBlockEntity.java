@@ -32,7 +32,11 @@ import org.jetbrains.annotations.NotNull;
 import software.bernie.geckolib.animatable.GeoBlockEntity;
 import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
 import software.bernie.geckolib.animatable.instance.SingletonAnimatableInstanceCache;
+import software.bernie.geckolib.animation.Animation;
+import software.bernie.geckolib.animation.AnimationController;
 import software.bernie.geckolib.animation.AnimatableManager;
+import software.bernie.geckolib.animation.PlayState;
+import software.bernie.geckolib.animation.RawAnimation;
 import software.bernie.geckolib.constant.dataticket.SerializableDataTicket;
 
 import javax.annotation.Nullable;
@@ -42,6 +46,10 @@ import java.util.UUID;
 public class ElectroMagnetRailCoreBlockEntity extends SmartBlockEntity implements MenuProvider, IItemHandlerModifiable, GeoBlockEntity {
     private static final String LINKED_CONTROL_SEAT_POS_TAG = "LinkedControlSeatPos";
     private static final String RAIL_BINDING_ID_TAG = "RailBindingId";
+    private static final RawAnimation OPEN_ANIMATION = RawAnimation.begin()
+            .then("animation.electromagnet_rail_core.open", Animation.LoopType.HOLD_ON_LAST_FRAME);
+    private static final RawAnimation CLOSE_ANIMATION = RawAnimation.begin()
+            .then("animation.electromagnet_rail_core.close", Animation.LoopType.HOLD_ON_LAST_FRAME);
     private HolderLookup.Provider nbtRegistries;
 
     public static final int TERMINAL_STATUS_IDLE = 0;
@@ -50,8 +58,8 @@ public class ElectroMagnetRailCoreBlockEntity extends SmartBlockEntity implement
     public static final int TERMINAL_STATUS_NOT_FOUND = 3;
     public static final int TERMINAL_STATUS_BLOCKED = 4;
     public static SerializableDataTicket<Boolean> IS_WORKING;
-    public float prevRailOffsetX = 0.0f;
     public final AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
+    private Boolean lastRailAnimationState;
     private final ItemStackHandler inventory = new ItemStackHandler(4) {
         @Override
         protected void onContentsChanged(int slot) {
@@ -460,7 +468,21 @@ public class ElectroMagnetRailCoreBlockEntity extends SmartBlockEntity implement
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-
+        // Play the authored deployment forward on bind and its mirrored keyframes on unbind.
+        controllers.add(new AnimationController<>(this, "rail_controller", 0, state -> {
+            boolean active = isWorkingTerminal();
+            if (lastRailAnimationState == null) {
+                lastRailAnimationState = active;
+                if (!active) {
+                    return PlayState.STOP;
+                }
+            } else if (lastRailAnimationState != active) {
+                lastRailAnimationState = active;
+                state.getController().forceAnimationReset();
+            }
+            state.setAnimation(active ? OPEN_ANIMATION : CLOSE_ANIMATION);
+            return PlayState.CONTINUE;
+        }));
     }
 
     @Override

@@ -47,30 +47,18 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
     public int tps = 0;
     public int phystps = 0;
 
-    // 鍔熻兘锛氫负 serverinfo 淇濆瓨鏈€杩?20 娆￠噰鏍疯褰曪紙姣忛」閮藉瓨褰掍竴鍖栨瘮渚嬶紝渚夸簬瀹㈡埛绔粺涓€缁樺浘锛夈€?
     private static final int SERVERINFO_HISTORY_LIMIT = 20;
-    // 鍔熻兘锛氭帶鍒堕噰鏍烽鐜囷紝姣?100 tick 璁板綍涓€娆°€?
     private static final int SERVERINFO_SAMPLE_INTERVAL = 100;
-    // 鍔熻兘锛氳褰曞凡瀛樺偍鐨勬牱鏈暟閲忥紙鏈€澶?20锛屼粎瀹㈡埛绔湰鍦扮淮鎶わ級銆?
     private int serverInfoHistorySize = 0;
-    // 鍔熻兘锛氭湇鍔＄閲囨牱璁℃暟鍣紙鐢ㄤ簬 100 tick 瑙﹀彂涓€娆♀€滄渶鏂版牱鏈€濆悓姝ワ級銆?
     private int serverInfoSampleTickCounter = 0;
-    // 鍔熻兘锛氭湇鍔＄鏈€鏂版牱鏈簭鍙凤紱姣忎骇鐢熶竴涓柊鏍锋湰灏?+1锛屽苟閫氳繃 NBT 鍚屾鍒板鎴风銆?
     private int serverInfoSampleSequence = 0;
-    // 鍔熻兘锛氬鎴风宸叉秷璐圭殑鏈€鏂版牱鏈簭鍙凤紱鐢ㄤ簬纭繚鈥滄瘡娆″悓姝ュ彧鍏ラ槦涓€娆″巻鍙测€濄€?
     private int clientConsumedSampleSequence = -1;
-    // 鍔熻兘锛歍PS 鍘嗗彶锛堝綊涓€鍖栧埌 0~1锛屾渶澶у€兼寜 20 璁＄畻锛夈€?
     private final float[] tpsHistory = new float[SERVERINFO_HISTORY_LIMIT];
-    // 鍔熻兘锛歅hysTPS 鍘嗗彶锛堝綊涓€鍖栧埌 0~1锛屾渶澶у€兼寜 60 璁＄畻锛夈€?
     private final float[] physTpsHistory = new float[SERVERINFO_HISTORY_LIMIT];
-    // 鍔熻兘锛氭湇鍔″櫒鍐呭瓨鍗犵敤鐜囧巻鍙诧紙0~1锛夈€?
     private final float[] serverMemoryHistory = new float[SERVERINFO_HISTORY_LIMIT];
-    // 鍔熻兘锛氬鎴风鍐呭瓨鍗犵敤鐜囧巻鍙诧紙0~1锛夈€?
     private final float[] clientMemoryHistory = new float[SERVERINFO_HISTORY_LIMIT];
 
-    // 鍔熻兘锛氶浄杈惧睆骞曠粦瀹氱殑鎺у埗妞呯帺瀹?UUID锛岀敤浜庡鎴风鍙嶆煡瀵瑰簲鐜╁鐨?ClientData銆?
     private UUID radarPlayerUuid;
-    // 鍔熻兘锛氱紦瀛樻帶鍒舵涓栫晫鍧愭爣锛屼緵瀹㈡埛绔皢鍛ㄥ洿鑸瑰彧鎶曞奖鍒板睆骞曢浄杈句笂銆?
     private Vector3d radarControlSeatWorldPos = new Vector3d();
     // Function: sync a render-ready radar snapshot onto the screen block entity itself.
     private Map<String, Object> radarShipsData = new LinkedHashMap<>();
@@ -110,28 +98,23 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
         setChanged();
     }
 
-    // 鍔熻兘锛氳鍙栧綋鍓嶉浄杈剧粦瀹氱帺瀹?UUID銆?
     public UUID getRadarPlayerUuid() {
         return radarPlayerUuid;
     }
 
-    // 鍔熻兘锛氬啓鍏ュ綋鍓嶉浄杈剧粦瀹氱帺瀹?UUID锛屽苟瑙﹀彂鏂瑰潡瀹炰綋鍚屾銆?
     public void setRadarPlayerUuid(UUID radarPlayerUuid) {
         this.radarPlayerUuid = radarPlayerUuid;
         setChanged();
     }
 
-    // 鍔熻兘锛氭鏌ラ浄杈炬槸鍚﹀凡缁忕粦瀹氱帺瀹躲€?
     public boolean hasRadarPlayer() {
         return radarPlayerUuid != null;
     }
 
-    // 鍔熻兘锛氳鍙栨帶鍒舵鐨勪笘鐣屽潗鏍囩紦瀛樸€?
     public Vector3d getRadarControlSeatWorldPos() {
         return new Vector3d(radarControlSeatWorldPos);
     }
 
-    // 鍔熻兘锛氭洿鏂版帶鍒舵涓栫晫鍧愭爣缂撳瓨锛屽苟瑙﹀彂鏂瑰潡瀹炰綋鍚屾銆?
     public void setRadarControlSeatWorldPos(Vector3d worldPos) {
         this.radarControlSeatWorldPos = new Vector3d(worldPos);
         setChanged();
@@ -169,7 +152,6 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
                 long[] JVMc = ServerInfoGetter.getJVM();
                 this.clientJVMpercentage = (float) JVMc[0] /JVMc[1];
 
-                // 鍔熻兘锛氬鎴风妫€娴嬪埌鏈嶅姟绔€滄柊鏍锋湰搴忓彿鈥濆悗锛屽皢鏈€鏂版牱鏈帹鍏ユ湰鍦?20 鏉″巻鍙插苟鍒犻櫎鏈€鏃ф暟鎹€?
                 if (this.clientConsumedSampleSequence != this.serverInfoSampleSequence) {
                     this.clientConsumedSampleSequence = this.serverInfoSampleSequence;
                     pushServerInfoHistory(
@@ -187,7 +169,6 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
 
                 this.tps = (int) ServerInfoGetter.getServerTPS(this.level);
 
-                // 鍔熻兘锛氭湇鍔＄姣?100 tick 浠呭悓姝モ€滀竴涓渶鏂版牱鏈€濓紝閬垮厤姣忔閮戒紶鏁存鍘嗗彶 NBT銆?
                 this.serverInfoSampleTickCounter++;
                 if (this.serverInfoSampleTickCounter >= SERVERINFO_SAMPLE_INTERVAL) {
                     this.serverInfoSampleTickCounter = 0;
@@ -198,7 +179,6 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
         }
     }
 
-    // 鍔熻兘锛氬悜鍘嗗彶鏁扮粍杩藉姞涓€鏉¤褰曪紱婊?20 鏉″悗宸︾Щ涓€鏍硷紝濮嬬粓淇濈暀鏈€鏂?20 鏉°€?
     private void pushServerInfoHistory(float tpsRatio, float physTpsRatio, float serverMemoryRatio, float clientMemoryRatio) {
         if (serverInfoHistorySize < SERVERINFO_HISTORY_LIMIT) {
             int idx = serverInfoHistorySize++;
@@ -221,32 +201,26 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
         clientMemoryHistory[last] = clientMemoryRatio;
     }
 
-    // 鍔熻兘锛氬澶栨彁渚涘巻鍙叉暟鎹暱搴︼紝渚涙覆鏌撳眰鎸夋湁鏁堟牱鏈暟閲忕粯鍒躲€?
     public int getServerInfoHistorySize() {
         return serverInfoHistorySize;
     }
 
-    // 鍔熻兘锛氬澶栨彁渚?TPS 鍘嗗彶姣斾緥鏁扮粍銆?
     public float[] getTpsHistory() {
         return tpsHistory;
     }
 
-    // 鍔熻兘锛氬澶栨彁渚?PhysTPS 鍘嗗彶姣斾緥鏁扮粍銆?
     public float[] getPhysTpsHistory() {
         return physTpsHistory;
     }
 
-    // 鍔熻兘锛氬澶栨彁渚涙湇鍔″櫒鍐呭瓨鍘嗗彶姣斾緥鏁扮粍銆?
     public float[] getServerMemoryHistory() {
         return serverMemoryHistory;
     }
 
-    // 鍔熻兘锛氬澶栨彁渚涘鎴风鍐呭瓨鍘嗗彶姣斾緥鏁扮粍銆?
     public float[] getClientMemoryHistory() {
         return clientMemoryHistory;
     }
 
-    // 鍔熻兘锛氬皢娴偣鍊奸檺鍒跺湪 0~1锛岄伩鍏嶉噰鏍峰紓甯稿鑷寸粯鍒惰秺鐣屻€?
     private static float clamp01(float value) {
         if (value < 0f) return 0f;
         return Math.min(value, 1f);
@@ -304,13 +278,10 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
         tag.putFloat("serverjvm",serverJVMpercentage);
         tag.putInt("tps",tps);
         tag.putInt("phystps",phystps);
-        // 鍔熻兘锛氫粎鍚屾鏈€鏂版牱鏈簭鍙凤紝璁╁鎴风鍩轰簬璇ュ簭鍙峰湪鏈湴缁存姢 20 鏉″巻鍙叉粦绐椼€?
         tag.putInt("serverInfoSampleSequence", serverInfoSampleSequence);
-        // 鍔熻兘锛氭寔涔呭寲闆疯揪缁戝畾鐜╁淇℃伅銆?
         if (radarPlayerUuid != null) {
             tag.putUUID("RadarPlayerUuid", radarPlayerUuid);
         }
-        // 鍔熻兘锛氭寔涔呭寲闆疯揪鐢ㄧ殑鎺у埗妞呬笘鐣屽潗鏍囥€?
         tag.putDouble("RadarSeatWorldX", radarControlSeatWorldPos.x);
         tag.putDouble("RadarSeatWorldY", radarControlSeatWorldPos.y);
         tag.putDouble("RadarSeatWorldZ", radarControlSeatWorldPos.z);
@@ -343,18 +314,13 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
         }
 
         if(tag.contains("serverjvm")) {this.serverJVMpercentage = tag.getFloat("serverjvm");}
-        // 鍔熻兘锛氫粠鍚屾鏁版嵁鎭㈠ TPS锛屼緵 screentype=1 鐨勬枃瀛楀眰鏄剧ず銆?
         if(tag.contains("tps")) {this.tps = tag.getInt("tps");}
-        // 鍔熻兘锛氫粠鍚屾鏁版嵁鎭㈠ PhysTPS锛屼緵 screentype=1 鐨勬枃瀛楀眰鏄剧ず銆?
         if(tag.contains("phystps")) {this.phystps = tag.getInt("phystps");}
-        // 鍔熻兘锛氭帴鏀舵湇鍔＄鏈€鏂版牱鏈簭鍙凤紱瀹㈡埛绔細鍦?tick 涓皢鍏惰浆鎴愭湰鍦板巻鍙茬偣銆?
         if (tag.contains("serverInfoSampleSequence")) {
             this.serverInfoSampleSequence = tag.getInt("serverInfoSampleSequence");
         }
 
-        // 鍔熻兘锛氳鍙栭浄杈剧粦瀹氱帺瀹?UUID銆?
         radarPlayerUuid = tag.hasUUID("RadarPlayerUuid") ? tag.getUUID("RadarPlayerUuid") : null;
-        // 鍔熻兘锛氳鍙栭浄杈剧敤鎺у埗妞呬笘鐣屽潗鏍囥€?
         radarControlSeatWorldPos = new Vector3d(
                 tag.getDouble("RadarSeatWorldX"),
                 tag.getDouble("RadarSeatWorldY"),
@@ -379,6 +345,10 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
             }
             Map<String, Object> shipData = new LinkedHashMap<>();
             shipData.put("slug", stringValue(rawShipData.get("slug")));
+            // Preserve optional ship labels when copying the radar snapshot.
+            shipData.put("spawnerShip", Boolean.TRUE.equals(rawShipData.get("spawnerShip")));
+            shipData.put("shipName", stringValue(rawShipData.get("shipName")));
+            shipData.put("shipModel", stringValue(rawShipData.get("shipModel")));
             shipData.put("x", toDouble(rawShipData.get("x")));
             shipData.put("y", toDouble(rawShipData.get("y")));
             shipData.put("z", toDouble(rawShipData.get("z")));
@@ -399,6 +369,10 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
             CompoundTag shipTag = new CompoundTag();
             shipTag.putString("Key", entry.getKey());
             shipTag.putString("Slug", stringValue(rawShipData.get("slug")));
+            // NBT synchronization keeps model/name fields available to physical radar screens.
+            shipTag.putBoolean("SpawnerShip", Boolean.TRUE.equals(rawShipData.get("spawnerShip")));
+            shipTag.putString("ShipName", stringValue(rawShipData.get("shipName")));
+            shipTag.putString("ShipModel", stringValue(rawShipData.get("shipModel")));
             shipTag.putDouble("X", toDouble(rawShipData.get("x")));
             shipTag.putDouble("Y", toDouble(rawShipData.get("y")));
             shipTag.putDouble("Z", toDouble(rawShipData.get("z")));
@@ -420,6 +394,10 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
             CompoundTag shipTag = shipList.getCompound(i);
             Map<String, Object> shipData = new LinkedHashMap<>();
             shipData.put("slug", shipTag.getString("Slug"));
+            // Missing fields in older saves retain ordinary-ship rendering.
+            shipData.put("spawnerShip", shipTag.getBoolean("SpawnerShip"));
+            shipData.put("shipName", shipTag.getString("ShipName"));
+            shipData.put("shipModel", shipTag.getString("ShipModel"));
             shipData.put("x", shipTag.getDouble("X"));
             shipData.put("y", shipTag.getDouble("Y"));
             shipData.put("z", shipTag.getDouble("Z"));

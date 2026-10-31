@@ -3,19 +3,13 @@ package com.kodu16.vsie.content.vectorthruster.client;
 import com.kodu16.vsie.content.vectorthruster.AbstractVectorThrusterBlockEntity;
 import com.kodu16.vsie.vsie;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
 import software.bernie.geckolib.animation.AnimationState;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.model.DefaultedBlockGeoModel;
 
-import java.util.HashMap;
-import java.util.Map;
 
 @SuppressWarnings({"removal"})
 public class AbstractVectorThrusterModel extends DefaultedBlockGeoModel<AbstractVectorThrusterBlockEntity> {
-
-    // Function: keep smoothing state per rendered instance so vector thrusters do not share rotation interpolation.
-    private final Map<Long, float[]> smoothStateByInstance = new HashMap<>();
 
     public AbstractVectorThrusterModel() {
         super(ResourceLocation.fromNamespaceAndPath(vsie.ID, "vector_thruster"));
@@ -53,26 +47,16 @@ public class AbstractVectorThrusterModel extends DefaultedBlockGeoModel<Abstract
             return;
         }
 
-        double targetSpin = getSpin(animatable);
-        double targetPitch = getPitch(animatable);
-        float[] state = smoothStateByInstance.computeIfAbsent(instanceId, id -> new float[]{0f, 0f});
-        float smoothSpinRad = Mth.rotLerp(0.05F, state[0], (float) targetSpin);
-        float smoothPitchRad = Mth.rotLerp(0.05F, state[1], (float) targetPitch);
+        // One direction-based quaternion pose feeds both the two mechanical bones and the trailing flame.
+        var pose = animatable.getRenderedNozzleAngles(animationState.getPartialTick());
 
-        state[0] = smoothSpinRad;
-        state[1] = smoothPitchRad;
-
-        spinner.setRotY((float) (Math.PI + smoothSpinRad));
-        nozzle.setRotX((float) (Math.PI + smoothPitchRad));
-    }
-
-    private double getSpin(AbstractVectorThrusterBlockEntity animatable) {
-        Double spin = animatable.getAnimData(AbstractVectorThrusterBlockEntity.VECTOR_THRUSTER_YAW);
-        return spin != null ? spin : 0.0D;
-    }
-
-    private double getPitch(AbstractVectorThrusterBlockEntity animatable) {
-        Double pitch = animatable.getAnimData(AbstractVectorThrusterBlockEntity.VECTOR_THRUSTER_PITCH);
-        return pitch != null ? pitch : 0.0D;
+        // Set every involved axis explicitly: shared baked bones must not retain another instance's pose.
+        spinner.setRotX(0);
+        spinner.setRotY((float) Math.PI);
+        // GeckoLib applies Z before Y; negate roll to account for the neutral half-turn around Y.
+        spinner.setRotZ((float)-pose.roll());
+        nozzle.setRotX((float)(Math.PI+pose.pitch()));
+        nozzle.setRotY(0);
+        nozzle.setRotZ(0);
     }
 }

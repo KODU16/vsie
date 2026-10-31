@@ -1,0 +1,28 @@
+{
+  "name": "00 · 开始制作你的自定义部件",
+  "icon": "minecraft:compass",
+  "category": "vsie:custom_system",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "什么是自定义部件",
+      "text": "AeroIE允许你在世界中用方块搭建一个结构，并且把它变成一个炮塔/武器/推进器，或者单纯的装饰部件，当然，也支持你单独导入自己用blockbench制作好的geckolib模型"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "自定义部件的功能",
+      "text": "炮塔/武器/推进器功能与自带部件完全相同，装饰则可以被缩放和旋转，从而有更多灵活性"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "世界结构导出",
+      "text": "新手推荐：工具与资源 → 新建设备 → 模型与变换 → 骨骼 → 对应设备参数 → 保存与放置。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "geckolib模型导入",
+      "text": "已有 Blockbench 原生模型可走 GeckoLib 导入路线。只想做外观，请选“装饰”；想保留已有骨骼和动画，优先使用 GeckoLib。"
+    }
+  ]
+}

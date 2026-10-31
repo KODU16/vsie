@@ -75,7 +75,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public static SerializableDataTicket<Boolean> TURRET_HAS_TARGET;
 
     public boolean hasInitialized = false;
-    public Level level = null;
+    // Use BlockEntity.level: setLevel maintains it on both sides; a server-only shadow freezes client aiming.
     public BlockPos pos = this.getBlockPos();
     public BlockState state = this.getBlockState();
     public boolean onShip = false;
@@ -209,7 +209,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     }
 
     public void modifyTargetType(int type) {
-        this.level = this.getLevel();
+        Level level = getLevel();
         if (level == null || level.isClientSide) { return; }
 
         TurretData data = getData();
@@ -300,7 +300,6 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public void tick() {
         Level level = this.getLevel();
         if (level == null || level.isClientSide()) { return; }
-        this.level = level;
 
         if (!hasInitialized){
             BlockPos pos = this.getBlockPos();
@@ -366,20 +365,31 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
             targetPreVelocity.remove(0);
         }
         if (aimtype == 1 && isValidTargetEntity(targetentity)) {
-            targetPreVelocity.add(new Vector3d(targetentity.getDeltaMovement().x, targetentity.getDeltaMovement().y, targetentity.getDeltaMovement().z));
+            targetPreVelocity.add(getEntityTargetVelocityPerTick(targetentity));
         } else if (aimtype == 2 && isValidTargetShip(selectedtargetShip)) {
-            RigidBodyHandle rigidBodyHandle = RigidBodyHandle.of((ServerSubLevel) selectedtargetShip);
-            targetPreVelocity.add(rigidBodyHandle.getLinearVelocity(new Vector3d()));
+            targetPreVelocity.add(getShipTargetVelocityPerTick(selectedtargetShip));
         }
+    }
+
+    protected Vector3d getShipTargetVelocityPerTick(SubLevel targetShip) {
+        // Sable exposes global blocks/second; entity movement and projectile speeds use blocks/tick.
+        return RigidBodyHandle.of((ServerSubLevel) targetShip).getLinearVelocity(new Vector3d()).mul(1.0D / 20.0D);
+    }
+
+    protected Vector3d getEntityTargetVelocityPerTick(LivingEntity target) {
+        // Custom finite-speed turrets may filter grounded gravity and promote sublevel velocity to world space.
+        Vec3 velocity = target.getDeltaMovement();
+        return new Vector3d(velocity.x, velocity.y, velocity.z);
+    }
+
+    protected Vec3 getEntityAimPoint(LivingEntity target) {
+        // Keep existing energy-turret targeting conventions; projectile implementations may choose the hitbox center.
+        return target.position();
     }
 
     private void updateCurrentTargetPos() {
         if (aimtype == 1 && isValidTargetEntity(targetentity)) {
-            targetPos = new Vec3(
-                    targetentity.getX(),
-                    targetentity.getY(),
-                    targetentity.getZ()
-            );
+            targetPos = getEntityAimPoint(targetentity);
             return;
         }
         if (aimtype == 2 && isValidTargetShip(selectedtargetShip)) {
@@ -420,8 +430,26 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
 
 
 
-    // Function: use recent target velocity samples to lead moving targets.
-    public abstract Vec3 getShootLocation(Vec3 vec, List<Vector3d> preV, Level lv, Vec3 pos);
+    // Predict using the latest velocity rather than lagging behind changes with a moving average.
+    public Vec3 getShootLocation(Vec3 vec, List<Vector3d> preV, Level lv, Vec3 pos) {
+        if (isEnergyTurret() || preV.isEmpty() || getProjectileSpeedBlocksPerTick() <= 0) {
+            return vec;
+        }
+        Vector3d predicted = TurretAimPrediction.predict(new Vector3d(pos.x, pos.y, pos.z),
+                new Vector3d(vec.x, vec.y, vec.z), preV.get(preV.size() - 1),
+                getProjectileSpeedBlocksPerTick(), getProjectileLaunchOffsetBlocks());
+        return new Vec3(predicted.x, predicted.y, predicted.z);
+    }
+
+    protected double getProjectileSpeedBlocksPerTick() {
+        // Instant-hit and laser turrets opt out unless they provide a finite projectile speed.
+        return 0;
+    }
+
+    protected double getProjectileLaunchOffsetBlocks() {
+        // Subclasses account for shells spawned slightly ahead of or behind the physical muzzle.
+        return getcannonlength();
+    }
 
     public abstract String getturrettype();
 
@@ -905,11 +933,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         targetentity = candidates.stream()
                 .min(Comparator.comparingDouble(e -> e.distanceToSqr(currentworldpos.x, currentworldpos.y, currentworldpos.z)))
                 .orElse(null);
-        this.targetPos = new Vec3(
-                targetentity.getX(),
-                targetentity.getY(),
-                targetentity.getZ()
-        );
+        this.targetPos = getEntityAimPoint(targetentity);
         setChanged();
     }
 
@@ -970,12 +994,12 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
             return false;
         }
 
-        double distSq = e.distanceToSqr(currentworldpos.x, currentworldpos.y, currentworldpos.z);
+        Vec3 candidatePos = getEntityAimPoint(e);
+        double distSq = candidatePos.distanceToSqr(currentworldpos);
         if (distSq > SEARCH_RADIUS * SEARCH_RADIUS) {
             return false;
         }
 
-        Vec3 candidatePos = new Vec3(e.getX(), e.getY(), e.getZ());
         if (!isTargetWithinAimLimits(candidatePos)) {
             return false;
         }

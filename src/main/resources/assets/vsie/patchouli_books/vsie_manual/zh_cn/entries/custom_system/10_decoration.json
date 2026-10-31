@@ -1,0 +1,13 @@
+{
+  "name": "10 · 装饰",
+  "icon": "minecraft:painting",
+  "category": "vsie:custom_system",
+  "sortnum": 10,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "装饰",
+      "text": "装饰没有功能，可以任意添加骨骼，没有骨骼组约束。额外的，装饰类型的自定义部件可以被应用为武器/炮塔的射弹模型"
+    }
+  ]
+}

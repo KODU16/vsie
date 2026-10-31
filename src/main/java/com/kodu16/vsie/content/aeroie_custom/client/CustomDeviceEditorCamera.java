@@ -5,6 +5,11 @@ public final class CustomDeviceEditorCamera {
     public static final float INITIAL_YAW_DEGREES = 35.0F;
     public static final float INITIAL_PITCH_DEGREES = 22.0F;
 
+    /** OBJ points along +Z; native GeckoLib geometry points along -Z. Both project to screen bottom-right. */
+    public static float initialYaw(boolean geckoAsset) {
+        return INITIAL_YAW_DEGREES + (geckoAsset ? 180.0F : 0.0F);
+    }
+
     private CustomDeviceEditorCamera() {
     }
 

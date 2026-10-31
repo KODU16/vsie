@@ -1,0 +1,18 @@
+{
+  "name": "09 · 配置推进器",
+  "icon": "minecraft:fire_charge",
+  "category": "vsie:custom_system",
+  "sortnum": 9,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "推力和燃料",
+      "text": "可以在设备属性中设置推力、燃料类型及消耗速率。燃料可按界面填写资源 ID 或流体标签。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "喷口与拖尾",
+      "text": "类似炮塔和武器开火点的设置，flamepoint1… 表示尾焰喷口，可配置尾焰颜色、半径和分段数。trailpoint1… 表示推进器的拖尾点，可配置拖尾颜色与半径。"
+    }
+  ]
+}

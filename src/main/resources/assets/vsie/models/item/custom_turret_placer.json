@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "vsie:item/iff"
+    "layer0": "vsie:item/custom_turret_placer"
   }
 }

@@ -1,0 +1,28 @@
+{
+  "name": "10 · Decorations and Local Structures",
+  "icon": "minecraft:painting",
+  "category": "vsie:custom_system",
+  "sortnum": 10,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Appearance Only",
+      "text": "Decoration provides appearance without turret, weapon, or thrust behavior and imposes no functional groups. Set component parenting and transforms, save, then place with the placer. A decoration definition can also serve as a source for projectile appearance in the projectile-model selector."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Local Structures",
+      "text": "Local Structure Creator is a separate workflow: right-click two selection corners, then click a third time to choose the anchor and follow the resulting workflow. Clicking outside the selection uses the clicked block face to choose an adjacent anchor. Right-click an existing local structure to open its editor."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Local Structures",
+      "text": "Local structures and saved device definitions are different objects."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Symmetry Tool",
+      "text": "Switch to Local Structure Symmetry Tool in the wheel and use it on an existing local structure. Creation and symmetry share selection state, but symmetry targets an already created local structure. Practice with a small simple structure and inspect its position and mirrored result before processing large geometry."
+    }
+  ]
+}

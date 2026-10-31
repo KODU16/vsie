@@ -22,7 +22,9 @@ public final class CustomDeviceStorage {
     }
 
     public static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("AeroIE_custom").toAbsolutePath().normalize();
+        // Client reads and authoring use this connection's isolated server library after synchronization.
+        return com.kodu16.vsie.content.aeroie_custom.sync.ServerLibraryMirror.root("AeroIE_custom",
+                FMLPaths.GAMEDIR.get().resolve("AeroIE_custom").toAbsolutePath().normalize());
     }
 
     public static Path turretRoot() {
@@ -47,6 +49,8 @@ public final class CustomDeviceStorage {
 
     public static Path rootForDeviceType(String deviceType) {
         return switch (deviceType) {
+            // The local structure picker can read shared exported components without creating definitions.
+            case "components" -> componentsRoot();
             case "weapon" -> weaponRoot();
             case "thruster" -> thrusterRoot();
             case "decoration" -> decorationRoot();
@@ -64,6 +68,8 @@ public final class CustomDeviceStorage {
         Path root = rootForDeviceType(deviceType);
         Files.createDirectories(root);
         copyLegacyFilesIfMissing(deviceType, root);
+        // Native model packages never appear in the OBJ package browser.
+        Files.createDirectories(root.resolve("geckolib"));
         return root;
     }
 
@@ -108,6 +114,11 @@ public final class CustomDeviceStorage {
                 return legacyResolved;
             }
         }
+        // Imported shared parts are usable by every device without duplicating their geometry and textures.
+        if (!Files.exists(resolved) && !"components".equals(deviceType)) {
+            Path shared = componentsRoot().resolve(normalized).toAbsolutePath().normalize();
+            if (shared.startsWith(componentsRoot()) && Files.isRegularFile(shared)) return shared;
+        }
         return resolved;
     }
 
@@ -135,22 +146,44 @@ public final class CustomDeviceStorage {
     }
 
     public static List<CustomDeviceAssetPackage> scanAssetPackages(String deviceType) {
+        if ("components".equals(deviceType)) return scanSharedComponentPackages();
         try {
             Path root = ensureRootForDeviceType(deviceType);
             try (Stream<Path> directories = Files.list(root)) {
-                return directories.filter(Files::isDirectory)
+                // Include portable shared parts in the existing bone package chooser.
+                return Stream.concat(directories.filter(Files::isDirectory)
                         .map(path -> path.getFileName().toString())
+                        .filter(name -> !"geckolib".equals(name))
                         .map(CustomDeviceStorage::packageOrNull)
                         .filter(java.util.Objects::nonNull)
                         .filter(assetPackage -> Files.isRegularFile(resolveResource(deviceType, assetPackage.modelPath()))
                                 && Files.isRegularFile(resolveResource(deviceType, assetPackage.materialPath()))
-                                && Files.isRegularFile(resolveResource(deviceType, assetPackage.texturePath())))
+                                && Files.isRegularFile(resolveResource(deviceType, assetPackage.texturePath()))),
+                        scanSharedComponentPackages().stream()).distinct()
                         .sorted(Comparator.comparing(CustomDeviceAssetPackage::name, String.CASE_INSENSITIVE_ORDER))
                         .toList();
             }
         } catch (IOException exception) {
             return List.of();
         }
+    }
+
+    /** Read-only discovery includes nested shared OBJ packages produced by the region exporter. */
+    private static List<CustomDeviceAssetPackage> scanSharedComponentPackages() {
+        Path root = componentsRoot();
+        if (!Files.isDirectory(root)) return List.of();
+        try (Stream<Path> files = Files.walk(root, MAX_SCAN_DEPTH)) {
+            return files.filter(Files::isRegularFile).filter(p -> p.getFileName().toString().endsWith(".obj"))
+                    .map(p -> {
+                        String file = p.getFileName().toString(), name = file.substring(0, file.length() - 4);
+                        if (!name.matches("[a-z0-9][a-z0-9_-]{0,63}") || !p.getParent().getFileName().toString().equals(name)) return null;
+                        Path mtl = p.resolveSibling(name + ".mtl"), png = p.resolveSibling(name + ".png");
+                        if (!Files.isRegularFile(mtl) || !Files.isRegularFile(png)) return null;
+                        return new CustomDeviceAssetPackage(name, root.relativize(p).toString().replace('\\', '/'),
+                                root.relativize(mtl).toString().replace('\\', '/'), root.relativize(png).toString().replace('\\', '/'));
+                    }).filter(java.util.Objects::nonNull)
+                    .sorted(Comparator.comparing(CustomDeviceAssetPackage::modelPath, String.CASE_INSENSITIVE_ORDER)).toList();
+        } catch (IOException ignored) { return List.of(); }
     }
 
     public static List<CustomDeviceDefinition> loadAllDefinitions() {
@@ -205,10 +238,30 @@ public final class CustomDeviceStorage {
     }
 
     public static void saveDefinition(CustomDeviceDefinition definition, String folderPath, String fileName) throws IOException {
+        definition.normalizeAndValidate();
+        if (definition.isGeckoAsset()) {
+            // Save only the configuration: never replace an authored model with an empty scaffold.
+            String name = definitionId(fileName);
+            // Native configurations honor the same optional editable destination as assembled definitions.
+            String folder = normalizeRelativePath(stripFolderRootPrefix(folderPath));
+            Path directory = ensureRootForDeviceType(definition.deviceType).resolve(folder.isBlank() ? "geckolib/definitions" : folder);
+            Files.createDirectories(directory);
+            Path temporary = Files.createTempFile(directory, name + "_", ".tmp");
+            try {
+                Files.writeString(temporary, definition.toJson(), StandardCharsets.UTF_8);
+                Files.move(temporary, directory.resolve(name + DEFINITION_EXTENSION), StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+            return;
+        }
         Path root = ensureRootForDeviceType(definition.deviceType);
         String normalizedFolder = normalizeRelativePath(stripFolderRootPrefix(folderPath));
         if (normalizedFolder.isBlank()) {
             normalizedFolder = definitionId(fileName);
+        }
+        if (normalizedFolder.equals("geckolib") || normalizedFolder.startsWith("geckolib/")) {
+            throw new IOException("The geckolib folder is reserved for native model assets");
         }
         String normalizedName = definitionId(fileName);
         Path directory = root.resolve(normalizedFolder).normalize();

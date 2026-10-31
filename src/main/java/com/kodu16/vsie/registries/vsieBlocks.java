@@ -1,5 +1,7 @@
 package com.kodu16.vsie.registries;
 
+import com.kodu16.vsie.content.controlseat.vehicle.VehicleControlSeatBlock;
+
 import com.kodu16.vsie.content.misc.electromagnet_rail.ElectroMagnetRailBlock;
 import com.kodu16.vsie.content.misc.electromagnet_rail.structure.core.ElectroMagnetRailCoreBlock;
 import com.kodu16.vsie.content.misc.electromagnet_rail.structure.top.ElectroMagnetRailTopBlock;
@@ -54,6 +56,18 @@ public class vsieBlocks {
     public static final CreateRegistrate REGISTRATE = vsie.registrate();
     public static void register() {} //Loads this class
     private static final int SMALL_AMMOBOX_DURABILITY = 1000;
+    // Public survival station uses the authored Java model and a standard synchronized inventory menu.
+    public static final BlockEntry<com.kodu16.vsie.content.aeroie_custom.crafting.CustomCraftingBenchBlock> CUSTOM_CRAFTING_BENCH =
+            REGISTRATE.block("aeroie_custom_crafting_bench", com.kodu16.vsie.content.aeroie_custom.crafting.CustomCraftingBenchBlock::new)
+                    .properties(p -> p.mapColor(MapColor.METAL).sound(SoundType.METAL).strength(4.0F).noOcclusion())
+                    .simpleItem().register();
+
+    // This invisible anchor has no item, collision, inventory, ticking or reusable definition.
+    public static final BlockEntry<com.kodu16.vsie.content.worldobj.WorldObjBlock> WORLD_OBJ_BLOCK =
+            REGISTRATE.block("world_obj", com.kodu16.vsie.content.worldobj.WorldObjBlock::new)
+                    // A save-local decoration can be broken normally and never drops an item.
+                    .properties(p -> p.strength(0.5F, 0.5F).noOcclusion().noCollission().noLootTable())
+                    .register();
 
     // Function: the custom turret's single anchor block is rendered entirely by its Gecko block entity.
     public static final BlockEntry<CustomTurretBlock> CUSTOM_TURRET_BLOCK =
@@ -109,6 +123,12 @@ public class vsieBlocks {
             .simpleItem()
             .register();
 
+    // Ground seat shares the normal seat's single-controller policy.
+    public static final BlockEntry<VehicleControlSeatBlock> VEHICLE_CONTROL_SEAT_BLOCK = REGISTRATE.block("vehicle_control_seat", VehicleControlSeatBlock::new)
+            .properties(p -> p.mapColor(MapColor.METAL).requiresCorrectToolForDrops()
+                    .sound(SoundType.METAL).strength(5.5f, 4.0f).noOcclusion())
+            .simpleItem().register();
+
     // Function: register the autonomous orbit controller in the misc content group.
     public static final BlockEntry<EnemyCoreBlock> ENEMY_CORE_BLOCK = REGISTRATE.block("enemy_core", EnemyCoreBlock::new)
             .properties(p -> p.mapColor(MapColor.METAL))
@@ -120,6 +140,11 @@ public class vsieBlocks {
             .register();
 
     // Function: omit enemy cannon registration entirely when its Create Big Cannons textures are unavailable.
+    // Enemy propulsion uses only bundled textures and is also available without CBC.
+    public static final BlockEntry<com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlock> ENEMY_THRUSTER_BLOCK =
+            REGISTRATE.block("enemy_thruster", com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlock::new)
+                    .properties(p -> p.mapColor(MapColor.METAL).sound(SoundType.METAL).strength(3.5F).noOcclusion())
+                    .simpleItem().register();
     public static final @Nullable BlockEntry<EnemyCannonBlock> ENEMY_CANNON_BLOCK = registerEnemyCannon();
     public static final @Nullable BlockEntry<EnemyAutocannonBlock> ENEMY_AUTOCANNON_BLOCK = registerEnemyAutocannon();
 

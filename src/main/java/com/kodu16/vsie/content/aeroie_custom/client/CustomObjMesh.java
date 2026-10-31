@@ -3,17 +3,16 @@ package com.kodu16.vsie.content.aeroie_custom.client;
 import com.kodu16.vsie.content.aeroie_custom.WavefrontFaceContract;
 import com.kodu16.vsie.content.aeroie_custom.WavefrontBoundsContract;
 import com.kodu16.vsie.content.aeroie_custom.WavefrontMaterialContract;
-import com.mojang.logging.LogUtils;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
-import org.slf4j.Logger;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,28 +28,48 @@ import java.util.Set;
 final class CustomObjMesh {
     static final CustomObjMesh EMPTY = new CustomObjMesh(Map.of(), null);
     private static final int MAX_SOURCE_LINES = 2_000_000;
-    private static final Logger LOGGER = LogUtils.getLogger();
     private final Map<String, List<DrawVertex>> trianglesByMaterial;
     private final Vector3f center;
+    private final float localLightRadius;
 
     private CustomObjMesh(Map<String, List<DrawVertex>> trianglesByMaterial, Vector3f center) {
         this.trianglesByMaterial = trianglesByMaterial;
         this.center = center;
+        // The mesh-local light bounds are immutable and need not be scanned again every frame.
+        float radius = 1;
+        if (center != null)
+            for (var vertices : trianglesByMaterial.values())
+                for (DrawVertex draw : vertices) radius = Math.max(radius, draw.vertex.position.distance(center));
+        localLightRadius = radius;
     }
 
     static CustomObjMesh load(Path path) throws IOException {
+        return load(path, null);
+    }
+
+    /** Embedded structures reuse the mesh parser but never resolve external MTL paths. */
+    static CustomObjMesh loadMemory(String source) throws IOException {
+        return load(null, source);
+    }
+
+    private static CustomObjMesh load(Path path, String source) throws IOException {
         List<Vector3f> positions = new ArrayList<>();
         List<Vector2f> uvs = new ArrayList<>();
         List<Vector3f> normals = new ArrayList<>();
         Map<String, List<DrawVertex>> trianglesByMaterial = new LinkedHashMap<>();
         Set<String> emissiveMaterials = new LinkedHashSet<>();
+        if (source != null) emissiveMaterials.add("atlas_emissive");
         String currentMaterial = "";
+        // Keep the parser safety limit, without collecting diagnostic-only face statistics.
         int lineCount = 0;
-        LoadStats stats = new LoadStats();
 
-        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+        try (BufferedReader reader = source == null ? Files.newBufferedReader(path, StandardCharsets.UTF_8)
+                : new BufferedReader(new StringReader(source))) {
             String line;
             while ((line = reader.readLine()) != null) {
+                // Refresh/logout can cancel a queued or active parse before it consumes more CPU and memory.
+                if ((lineCount & 1023) == 0 && Thread.currentThread().isInterrupted())
+                    throw new IOException("OBJ loading cancelled");
                 if (++lineCount > MAX_SOURCE_LINES) {
                     throw new IOException("OBJ has too many lines");
                 }
@@ -62,20 +81,16 @@ final class CustomObjMesh {
                 switch (parts[0]) {
                     case "v" -> {
                         positions.add(parseVector3(parts));
-                        stats.vertices++;
                     }
                     case "vt" -> {
                         uvs.add(parseVector2(parts));
-                        stats.uvs++;
                     }
                     case "vn" -> {
                         normals.add(parseVector3(parts));
-                        stats.normals++;
                     }
                     case "mtllib" -> {
                         // Function: merge emissive flags across every referenced MTL so later libraries cannot erase earlier ones.
-                        emissiveMaterials.addAll(loadEmissiveMaterials(path, trimmed));
-                        stats.emissiveMaterials = emissiveMaterials.size();
+                        if (path != null) emissiveMaterials.addAll(loadEmissiveMaterials(path, trimmed));
                     }
                     case "usemtl" -> {
                         String material = trimmed.substring("usemtl".length()).strip();
@@ -83,25 +98,39 @@ final class CustomObjMesh {
                         currentMaterial = (comment >= 0 ? material.substring(0, comment) : material).strip();
                     }
                     case "f" -> appendFace(parts, positions, uvs, normals, trianglesByMaterial, currentMaterial,
-                            emissiveMaterials.contains(currentMaterial), stats);
+                            emissiveMaterials.contains(currentMaterial));
                     default -> {
                         // Other material properties and groups are ignored; textures are resolved from MTL map_Kd links.
                     }
                 }
             }
         } catch (NumberFormatException | IndexOutOfBoundsException exception) {
-            throw new IOException("Malformed OBJ: " + path.getFileName(), exception);
+            throw new IOException("Malformed OBJ: " + (path == null ? "embedded structure" : path.getFileName()), exception);
         }
-        LOGGER.info("[AEROIE-OBJ-DIAG] phase=OBJ_LOAD path={} lines={} vertices={} uvs={} normals={} faces={} triangles={} quads={} ngons={} emittedQuads={} skippedDegenerate={} invalidFaces={} emissiveMaterials={} materials={} drawVertices={}",
-                path, lineCount, stats.vertices, stats.uvs, stats.normals, stats.faces, stats.triangles,
-                stats.quads, stats.ngons, stats.emittedQuads, stats.skippedDegenerate, stats.invalidFaces,
-                stats.emissiveMaterials, trianglesByMaterial.size(), drawVertexCount(trianglesByMaterial));
         Map<String, List<DrawVertex>> immutable = new LinkedHashMap<>();
         for (Map.Entry<String, List<DrawVertex>> entry : trianglesByMaterial.entrySet()) {
             immutable.put(entry.getKey(), List.copyOf(entry.getValue()));
         }
         return new CustomObjMesh(Collections.unmodifiableMap(immutable), calculateCenter(positions));
     }
+
+    /** Export detached geometry without exposing mutable renderer vertices or accessing GPU state. */
+    List<ExportFace> exportFaces() {
+        List<ExportFace> result = new ArrayList<>();
+        for (var entry : trianglesByMaterial.entrySet()) {
+            for (int i = 0; i < entry.getValue().size(); i += 4) {
+                float[][] positions = new float[4][3], uv = new float[4][2];
+                for (int j = 0; j < 4; j++) {
+                    Vertex vertex = entry.getValue().get(i + j).vertex;
+                    positions[j] = new float[]{vertex.position.x, vertex.position.y, vertex.position.z};
+                    uv[j] = new float[]{vertex.uv.x, vertex.uv.y};
+                }
+                result.add(new ExportFace(entry.getKey(), positions, uv));
+            }
+        }
+        return result;
+    }
+    record ExportFace(String material, float[][] positions, float[][] uv) { }
 
     /** Returns the OBJ-local bounds center used by the editor's center-pivot action. */
     Vector3f center() {
@@ -113,6 +142,40 @@ final class CustomObjMesh {
         return List.copyOf(trianglesByMaterial.keySet());
     }
 
+    /** Re-emit buffered faces into a self-contained atlas OBJ for save-local component snapshots. */
+    String embeddedObj(Map<String, float[]> atlasRects) throws IOException {
+        java.io.StringWriter source = new java.io.StringWriter();
+        int index = 1;
+        for (var entry : trianglesByMaterial.entrySet()) {
+            float[] rect = atlasRects.get(entry.getKey());
+            List<DrawVertex> vertices = entry.getValue();
+            for (int start = 0; start < vertices.size(); start += 4) {
+                source.write("usemtl " + (vertices.get(start).emissive ? "atlas_emissive" : "atlas") + "\n");
+                for (int j = 0; j < 4; j++) {
+                    Vector3f v = vertices.get(start + j).vertex.position;
+                    source.write(String.format(java.util.Locale.ROOT, "v %.6f %.6f %.6f\n", v.x, v.y, v.z));
+                }
+                for (int j = 0; j < 4; j++) {
+                    Vector2f uv = vertices.get(start + j).vertex.uv;
+                    float u = rect[0] + Math.clamp(uv.x, 0, 1) * rect[2];
+                    float v = 1 - rect[1] - (1 - Math.clamp(uv.y, 0, 1)) * rect[3];
+                    source.write(String.format(java.util.Locale.ROOT, "vt %.7f %.7f\n", u, v));
+                }
+                for (int j = 0; j < 4; j++) {
+                    Vector3f n = vertices.get(start + j).vertex.normal;
+                    if (n == null) n = new Vector3f(0, 1, 0);
+                    source.write(String.format(java.util.Locale.ROOT, "vn %.6f %.6f %.6f\n", n.x, n.y, n.z));
+                }
+                source.write("f");
+                for (int j = 0; j < 4; j++) source.write(" " + (index + j) + "/" + (index + j) + "/" + (index + j));
+                source.write("\n"); index += 4;
+                if (index > 160000 || source.getBuffer().length() > com.kodu16.vsie.content.worldobj.WorldObjAsset.MAX_OBJ_BYTES)
+                    throw new IOException("OBJ part exceeds the save-local mesh budget");
+            }
+        }
+        return source.toString();
+    }
+
     private static Vector3f calculateCenter(List<Vector3f> positions) {
         List<float[]> vertices = positions.stream()
                 .map(position -> new float[]{position.x, position.y, position.z})
@@ -121,9 +184,62 @@ final class CustomObjMesh {
         return center == null ? null : new Vector3f(center[0], center[1], center[2]);
     }
 
+    /** Large meshes reuse static buffers, while wrapped render passes retain the native consumer path. */
+    void render(PoseStack poses, net.minecraft.client.renderer.MultiBufferSource buffers,
+                net.minecraft.resources.ResourceLocation texture, int light) {
+        if (!CustomObjGpu.draw(this, null, false, poses, buffers, texture, light))
+            render(poses, buffers.getBuffer(WorldObjRenderTypes.world(texture)), light);
+    }
+
+    void renderMaterial(PoseStack poses, net.minecraft.client.renderer.MultiBufferSource buffers,
+                        net.minecraft.resources.ResourceLocation texture, String material, int light) {
+        if (!CustomObjGpu.draw(this, material, false, poses, buffers, texture, light))
+            renderMaterial(poses, buffers.getBuffer(WorldObjRenderTypes.world(texture)), material, light);
+    }
+
+    void renderPreview(PoseStack poses, net.minecraft.client.renderer.MultiBufferSource buffers,
+                       net.minecraft.resources.ResourceLocation texture) {
+        if (!CustomObjGpu.draw(this, null, true, poses, buffers, texture, 0))
+            renderLocallyLit(poses, buffers.getBuffer(WorldObjRenderTypes.preview(texture)));
+    }
+
+    int vertexCount(String material) {
+        if (material != null) return trianglesByMaterial.getOrDefault(material, List.of()).size();
+        int count = 0;
+        for (var vertices : trianglesByMaterial.values()) count += vertices.size();
+        return count;
+    }
+
+    // Upload local coordinates once; the GPU shader applies the current bone pose and packed light.
+    void writeGpu(VertexConsumer consumer, String material, boolean preview) {
+        PoseStack identity = new PoseStack();
+        if (preview) renderLocallyLit(identity, consumer);
+        else if (material == null) render(identity, consumer, 0);
+        else renderMaterial(identity, consumer, material, 0);
+    }
+
+    void closeGpu() { CustomObjGpu.release(this); }
+
     void render(PoseStack poseStack, VertexConsumer consumer, int light) {
         for (List<DrawVertex> materialTriangles : trianglesByMaterial.values()) {
             renderVertices(poseStack, consumer, materialTriangles, light);
+        }
+    }
+
+    /** GUI-only point lighting writes exactly POSITION_TEX_COLOR, without world lightmap attributes. */
+    void renderLocallyLit(PoseStack poseStack, VertexConsumer consumer) {
+        PoseStack.Pose pose = poseStack.last();
+        Vector3f origin = center == null ? new Vector3f() : center;
+        for (var vertices : trianglesByMaterial.values()) {
+            for (DrawVertex draw : vertices) {
+                Vertex vertex = draw.vertex;
+                Vector3f p = vertex.position, n = vertex.normal;
+                float brightness = draw.emissive ? 1 : com.kodu16.vsie.content.worldobj.WorldObjLocalLight.brightness(
+                        p.x, p.y, p.z, n.x, n.y, n.z, origin.x, origin.y, origin.z, localLightRadius);
+                int shade = Math.round(255 * brightness);
+                consumer.addVertex(pose.pose(), p.x, p.y, p.z).setColor(shade, shade, shade, 255)
+                        .setUv(vertex.uv.x, 1 - vertex.uv.y);
+            }
         }
     }
 
@@ -148,30 +264,13 @@ final class CustomObjMesh {
         }
     }
 
-    private static int drawVertexCount(Map<String, List<DrawVertex>> trianglesByMaterial) {
-        int count = 0;
-        for (List<DrawVertex> materialTriangles : trianglesByMaterial.values()) {
-            count += materialTriangles.size();
-        }
-        return count;
-    }
 
     private static void appendFace(String[] parts, List<Vector3f> positions, List<Vector2f> uvs,
                                    List<Vector3f> normals, Map<String, List<DrawVertex>> trianglesByMaterial,
                                    String material,
-                                   boolean emissive, LoadStats stats) throws IOException {
+                                   boolean emissive) throws IOException {
         if (parts.length < 4) {
-            stats.invalidFaces++;
             return;
-        }
-        stats.faces++;
-        int vertexCount = parts.length - 1;
-        if (vertexCount == 3) {
-            stats.triangles++;
-        } else if (vertexCount == 4) {
-            stats.quads++;
-        } else {
-            stats.ngons++;
         }
         List<Vertex> face = new ArrayList<>(parts.length - 1);
         for (int index = 1; index < parts.length; index++) {
@@ -187,7 +286,6 @@ final class CustomObjMesh {
                     .cross(new Vector3f(c.position).sub(a.position));
             if (faceNormal.lengthSquared() <= 1.0E-8F) {
                 // Function: skip zero-area face fragments instead of rendering arbitrary fallback planes.
-                stats.skippedDegenerate++;
                 continue;
             }
             faceNormal.normalize();
@@ -197,7 +295,6 @@ final class CustomObjMesh {
             materialTriangles.add(new DrawVertex(b.withFallbackNormal(faceNormal), emissive));
             materialTriangles.add(new DrawVertex(c.withFallbackNormal(faceNormal), emissive));
             materialTriangles.add(new DrawVertex(d.withFallbackNormal(faceNormal), emissive));
-            stats.emittedQuads++;
         }
     }
 
@@ -256,17 +353,4 @@ final class CustomObjMesh {
     private record DrawVertex(Vertex vertex, boolean emissive) {
     }
 
-    private static final class LoadStats {
-        private int vertices;
-        private int uvs;
-        private int normals;
-        private int faces;
-        private int triangles;
-        private int quads;
-        private int ngons;
-        private int emittedQuads;
-        private int skippedDegenerate;
-        private int invalidFaces;
-        private int emissiveMaterials;
-    }
 }

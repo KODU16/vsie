@@ -1,0 +1,37 @@
+{
+  "name": "车辆控制椅",
+  "icon": "vsie:vehicle_control_seat",
+  "category": "vsie:control_seat",
+  "sortnum": 7,
+  "extra_recipe_mappings": {
+    "vsie:vehicle_control_seat": 0
+  },
+  "pages": [
+    {
+      "type": "patchouli:spotlight",
+      "item": "vsie:vehicle_control_seat",
+      "title": "车辆控制椅",
+      "text": "用于驾驶地面车辆的控制椅。继承普通控制椅的外设链接、武器通道与护盾功能，并能链接多个 Aeronautics 车轮悬架。$(br2)物品图标在座椅符号前增加方向盘，便于与普通控制椅区分。模型保持灰白浅蓝配色。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "recipe": "vsie:vehicle_control_seat",
+      "text": "用普通控制椅、大齿轮和铁栏杆合成。右键乘坐，使用链接器连接外设。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "悬架链接与安装",
+      "text": "先用链接器选择车辆控制椅，再点击车轮悬架。两者必须安装在同一完整子维度内，不可跨轴承或链接其他子维度。$(br2)轮轴应横向安装，与控制椅的前进方向垂直。以子维度包围盒中心为界，前后车轮会采用相反转向来协同转弯。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "油门与方向盘",
+      "text": "油门 100% 对应 256 RPM，负油门倒转。$(br2)W/S 临时将油门设为 100%/-100%，松开后恢复按下前的油门；同时按下为 0%。$(br2)A/D 左转/右转，方向盘平滑转至左/右 180°；松开或同时按下时平滑归中。视角锁定不改变这些驾驶操作。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "功能与安装限制",
+      "text": "车辆控制椅不直接施加力和力矩，不提供阻尼、抗重力或自动水平，相关 HUD 按钮也不显示。车轮仍由原悬架与轮胎物理驱动。$(br2)同一子维度只能安装一把控制椅。安装两把车辆椅，或将车辆椅与普通椅混装，会触发重复控制椅的爆炸处理。$(br2)如使用跃迁，需先自行对准目标方向。"
+    }
+  ]
+}

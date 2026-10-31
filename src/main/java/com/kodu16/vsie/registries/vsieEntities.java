@@ -37,9 +37,9 @@ public class vsieEntities {
                     .register();
     public static final EntityEntry<CustomTurretProjectileEntity> CUSTOM_TURRET_PROJECTILE =
             REGISTRATE.entity("custom_turret_projectile", CustomTurretProjectileEntity::new, MobCategory.MISC)
-                    // Function: configurable custom shots reuse the precise-motion bullet transport and renderer.
+                    // Configurable shots keep their transport but select a model-aware renderer.
                     .properties(builder -> builder.sized(0.35F, 0.35F).clientTrackingRange(256).updateInterval(1))
-                    .renderer(() -> BulletRenderer::new)
+                    .renderer(() -> com.kodu16.vsie.content.aeroie_custom.client.CustomProjectileRenderer::new)
                     .tag(RPLTags.PRECISE_MOTION)
                     .register();
     public static final EntityEntry<CenixPlasmaBulletEntity> CENIX_PLASMA_BULLET =

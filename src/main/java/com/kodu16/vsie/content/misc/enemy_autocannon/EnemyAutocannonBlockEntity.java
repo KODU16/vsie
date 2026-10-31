@@ -1,7 +1,10 @@
 package com.kodu16.vsie.content.misc.enemy_autocannon;
 
 import com.kodu16.vsie.foundation.ServerShipUtils;
+import com.kodu16.vsie.content.misc.enemy_core.EnemyCoreBlockEntity;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import com.kodu16.vsie.foundation.RelativeBlockPosNbt;
+import com.kodu16.vsie.content.misc.enemy_cannon.EnemyWeaponBallistics;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -22,11 +25,17 @@ import org.jetbrains.annotations.Nullable;
 
 public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvider, IItemHandlerModifiable {
     public static final double MIN_SPREAD_ANGLE = 0.0D;
-    public static final double MAX_SPREAD_ANGLE = 45.0D;
+    public static final double MAX_SPREAD_ANGLE = Double.MAX_VALUE;
     public static final int MIN_SHOT_INTERVAL_TICKS = 1;
-    public static final int MAX_SHOT_INTERVAL_TICKS = 1200;
+    public static final int MAX_SHOT_INTERVAL_TICKS = Integer.MAX_VALUE;
     public static final int MIN_BURST_SHOTS = 1;
-    public static final int MAX_BURST_SHOTS = 1024;
+    public static final int MAX_BURST_SHOTS = Integer.MAX_VALUE;
+
+    // Each weapon persists its own launch speed and lifetime; old saves use current steel defaults.
+    private double projectileSpeed = EnemyWeaponBallistics.defaultSpeed();
+    private int projectileLifetimeTicks = EnemyWeaponBallistics.defaultLifetime();
+    public double getProjectileSpeed() { return projectileSpeed; }
+    public int getProjectileLifetimeTicks() { return projectileLifetimeTicks; }
 
     private BlockPos linkedEnemyCorePos = BlockPos.ZERO;
     private final ItemStackHandler projectileInventory = new ItemStackHandler(1) {
@@ -50,6 +59,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
     private int shotIntervalTicks = 2;
     private int burstShots = 10;
     private int remainingBurstShots;
+    private boolean skillControlledBurst;
     private long nextAllowedShotGameTime;
     private double burstSpawnForwardDistance;
     private ItemStack burstProjectileStack = ItemStack.EMPTY;
@@ -67,19 +77,35 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
             cancelBurst();
             return;
         }
+        // Check every individual round, regardless of whether the core ticks before or after this block entity.
+        if (!(serverLevel.getBlockEntity(linkedEnemyCorePos) instanceof EnemyCoreBlockEntity core)) {
+            cancelBurst();
+            return;
+        }
+        // A committed volley keeps firing through aim loss, phase changes and expired skill windows.
+        var burstAim = core.resolveAutocannonBurstAim(worldPosition, ship);
+        if (!burstAim.allowed()) {
+            cancelBurst();
+            return;
+        }
         boolean fired = EnemyAutocannonCbcCompat.fireConfiguredProjectile(
                 serverLevel,
                 ship,
                 worldPosition,
                 burstSpawnForwardDistance,
                 burstProjectileStack,
-                spreadAngle
+                spreadAngle,
+                projectileSpeed, projectileLifetimeTicks,
+                burstAim.target(), burstAim.minimumAlignment()
         );
         if (!fired) {
+            core.logWeaponDiagnosticState(worldPosition, "PROJECTILE_SPAWN_FAILED");
             cancelBurst();
             return;
         }
         remainingBurstShots--;
+        core.logWeaponDiagnosticState(worldPosition, remainingBurstShots == 0
+                ? "PROJECTILE_SPAWNED_BURST_FINISHED" : "PROJECTILE_SPAWNED");
         if (remainingBurstShots <= 0) {
             burstProjectileStack = ItemStack.EMPTY;
         }
@@ -98,6 +124,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
         if (!isReadyToStartBurst(gameTime)) {
             return false;
         }
+        skillControlledBurst = false;
         remainingBurstShots = burstShots;
         nextAllowedShotGameTime = gameTime;
         burstSpawnForwardDistance = Math.max(0.0D, spawnForwardDistance);
@@ -107,11 +134,36 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
         return true;
     }
 
+    public boolean startSkillBurst(long gameTime, double spawnForwardDistance) {
+        if (!startBurst(gameTime, spawnForwardDistance)) return false;
+        skillControlledBurst = true;
+        return true;
+    }
+
+    public void releaseSkillBurst() {
+        // End skill ownership while preserving the committed rounds, ammo snapshot and next-shot deadline.
+        if (skillControlledBurst) {
+            skillControlledBurst = false;
+            setChanged();
+        }
+    }
+
+    public void stopSkillBurst() {
+        // Skill cancellation preserves ordinary bursts and the existing next-shot cooldown.
+        if (skillControlledBurst) cancelBurst();
+    }
+
     public boolean hasActiveBurst() {
         return remainingBurstShots > 0;
     }
 
+    public void stopBurst() {
+        // Explicit shutdown (such as core destruction) cancels the volley without shortening its cooldown.
+        cancelBurst();
+    }
+
     private void cancelBurst() {
+        skillControlledBurst = false;
         remainingBurstShots = 0;
         burstProjectileStack = ItemStack.EMPTY;
         setChanged();
@@ -145,7 +197,9 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
         return projectileInventory.getStackInSlot(0).copyWithCount(1);
     }
 
-    public void applySettings(double spreadAngle, int shotIntervalTicks, int burstShots) {
+    public void applySettings(double spreadAngle, int shotIntervalTicks, int burstShots, double projectileSpeed, int projectileLifetimeTicks) {
+        this.projectileSpeed = EnemyWeaponBallistics.speedOrDefault(projectileSpeed);
+        this.projectileLifetimeTicks = Math.max(1, projectileLifetimeTicks);
         this.spreadAngle = Math.clamp(spreadAngle, MIN_SPREAD_ANGLE, MAX_SPREAD_ANGLE);
         this.shotIntervalTicks = Math.clamp(shotIntervalTicks, MIN_SHOT_INTERVAL_TICKS, MAX_SHOT_INTERVAL_TICKS);
         this.burstShots = Math.clamp(burstShots, MIN_BURST_SHOTS, MAX_BURST_SHOTS);
@@ -155,8 +209,10 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
-        linkedEnemyCorePos = tag.contains("LinkedEnemyCorePos")
-                ? BlockPos.of(tag.getLong("LinkedEnemyCorePos")) : BlockPos.ZERO;
+        projectileSpeed = EnemyWeaponBallistics.readSpeed(tag);
+        projectileLifetimeTicks = EnemyWeaponBallistics.readLifetime(tag);
+        // Owner-relative links survive Sable plot assembly, relocation and dimension transfers.
+        linkedEnemyCorePos = RelativeBlockPosNbt.read(tag, "LinkedEnemyCorePos", worldPosition, false);
         if (tag.contains("ProjectileInventory")) {
             projectileInventory.deserializeNBT(registries, tag.getCompound("ProjectileInventory"));
         }
@@ -167,6 +223,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
         burstShots = tag.contains("BurstShots")
                 ? Math.clamp(tag.getInt("BurstShots"), MIN_BURST_SHOTS, MAX_BURST_SHOTS) : 10;
         remainingBurstShots = Math.clamp(tag.getInt("RemainingBurstShots"), 0, MAX_BURST_SHOTS);
+        skillControlledBurst = tag.getBoolean("SkillControlledBurst");
         nextAllowedShotGameTime = Math.max(0L, tag.getLong("NextAllowedShotGameTime"));
         burstSpawnForwardDistance = Math.max(0.0D, tag.getDouble("BurstSpawnForwardDistance"));
         burstProjectileStack = tag.contains("BurstProjectile")
@@ -179,14 +236,15 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
-        if (!linkedEnemyCorePos.equals(BlockPos.ZERO)) {
-            tag.putLong("LinkedEnemyCorePos", linkedEnemyCorePos.asLong());
-        }
+        tag.putDouble("ProjectileSpeed", projectileSpeed);
+        tag.putInt("ProjectileLifetimeTicks", projectileLifetimeTicks);
+        RelativeBlockPosNbt.write(tag, "LinkedEnemyCorePos", worldPosition, linkedEnemyCorePos);
         tag.put("ProjectileInventory", projectileInventory.serializeNBT(registries));
         tag.putDouble("SpreadAngle", spreadAngle);
         tag.putInt("ShotIntervalTicks", shotIntervalTicks);
         tag.putInt("BurstShots", burstShots);
         tag.putInt("RemainingBurstShots", remainingBurstShots);
+        tag.putBoolean("SkillControlledBurst", skillControlledBurst);
         tag.putLong("NextAllowedShotGameTime", nextAllowedShotGameTime);
         tag.putDouble("BurstSpawnForwardDistance", burstSpawnForwardDistance);
         if (!burstProjectileStack.isEmpty()) {
@@ -201,7 +259,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
 
     @Override
     public @Nullable AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
-        return new EnemyAutocannonContainerMenu(id, inventory, this, spreadAngle, shotIntervalTicks, burstShots);
+        return new EnemyAutocannonContainerMenu(id, inventory, this, spreadAngle, shotIntervalTicks, burstShots, projectileSpeed, projectileLifetimeTicks);
     }
 
     @Override public int getSlots() { return projectileInventory.getSlots(); }

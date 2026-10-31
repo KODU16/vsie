@@ -1,0 +1,29 @@
+# 放入所使用 Minecraft 实例的 config/aeroie-client.toml；首次启动也会自动生成。
+# 默认使用虚拟摇杆位置模式：偏离中心后持续转向，反向移动鼠标回中可刹停。
+[seatMouse]
+    # 两轴满输入位移。减少数值可缩短达到满输入所需的鼠标行程。
+    fullScaleDistance = 400.0
+    yawSensitivity = 1.0
+    pitchSensitivity = 1.0
+    # 0.005 = 满输入范围的 0.5%，默认约两单位位移。
+    deadzone = 0.005
+    # 1.0 为线性，增大数值可降低中心灵敏度。
+    curveExponent = 1.15
+    # 平滑时间常数，单位毫秒；0 关闭。
+    smoothingMillis = 25.0
+    # true 为鼠标增量模式：停止移动后，转向输入自行回零。
+    velocityMode = false
+    # 增量模式下达到满输入的移动速度，单位为鼠标坐标单位/秒。
+    velocityFullScale = 600.0
+    invertYaw = false
+    invertPitch = false
+    # 输入包最短间隔，单位毫秒；实际频率还受渲染帧率影响。
+    sendIntervalMillis = 25
+
+# 单位：度/秒。实际加速和刹停仍受推进器能力限制。
+[seatSteering]
+    maxYawDegreesPerSecond = 75.0
+    maxPitchDegreesPerSecond = 75.0
+    maxRollDegreesPerSecond = 90.0
+    # 响应越大，辅助开启时转速跟踪越快，关闭时手动角加速度越大；支持 2～20。
+    rateResponse = 8.0

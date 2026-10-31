@@ -33,6 +33,12 @@ final class CustomThrusterTrailRenderer {
         if (!thruster.shouldRenderTrail() || worldPoints.size() < 2) {
             return;
         }
+        Vec3 renderHead = thruster.getCustomTrailRenderWorldPoint(trailpointIndex);
+        if (renderHead == null) {
+            return;
+        }
+        // Function: discard the next-tick logical head so high-speed trails remain attached to the rendered engine.
+        worldPoints.set(worldPoints.size() - 1, renderHead);
         PoseStack.Pose last = poseStack.last();
         Matrix4f pose = last.pose();
         Matrix3f normal = last.normal();

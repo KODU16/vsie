@@ -5,11 +5,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 
 public class ElectroMagnetRailCannonBulletEntity extends HeavyElectroMagnetBulletEntity {
     private static final EntityDataAccessor<Integer> RAIL_COUNT =
@@ -36,27 +33,8 @@ public class ElectroMagnetRailCannonBulletEntity extends HeavyElectroMagnetBulle
 
     @Override
     protected int getPiercingDurationTicks() {
+        // Rail length sets the instantaneous path length through speed * duration, not impact lifetime.
         return Math.max(1, getRailCount() / 10);
-    }
-
-    @Override
-    protected void onHitBlock(BlockHitResult result) {
-        if (this.level() instanceof ServerLevel serverLevel) {
-            // Function: rail cannon bullets break a sphere centered on the exact contact point before continuing through blocks.
-            destroyBlocksInSphere(serverLevel, result.getLocation(), getBlockBreakRadius());
-        }
-        super.onHitBlock(result);
-    }
-
-    @Override
-    protected void afterServerBulletMove(HitResult hitResult) {
-        if (isCurrentChunkCollisionEligible()
-                && hitResult.getType() != HitResult.Type.BLOCK
-                && this.level() instanceof ServerLevel serverLevel
-                && isPiercingStarted()) {
-            destroyBlocksInSphere(serverLevel, this.position(), getBlockBreakRadius());
-        }
-        super.afterServerBulletMove(hitResult);
     }
 
     private int getRailCount() {

@@ -85,6 +85,9 @@ public class EnemyAutocannonBlock extends HorizontalDirectionalBlock implements 
                 buffer.writeDouble(autocannon.getSpreadAngle());
                 buffer.writeVarInt(autocannon.getShotIntervalTicks());
                 buffer.writeVarInt(autocannon.getBurstShots());
+                // Include per-weapon ballistics in the opening snapshot.
+                buffer.writeDouble(autocannon.getProjectileSpeed());
+                buffer.writeVarInt(autocannon.getProjectileLifetimeTicks());
             });
         }
         return InteractionResult.sidedSuccess(level.isClientSide);

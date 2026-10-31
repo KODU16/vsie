@@ -17,6 +17,8 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -58,6 +60,15 @@ public abstract class AbstractFuelTankBlock extends DirectionalBlock implements 
     @Nullable
     @Override
     public abstract BlockEntity newBlockEntity(BlockPos pos, BlockState state);
+
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+        // All tank sizes share server-side conversion; only actual fluid changes sync to clients.
+        if (level.isClientSide) return null;
+        return (world, pos, blockState, blockEntity) -> {
+            if (blockEntity instanceof AbstractFuelTankBlockEntity tank) tank.tick();
+        };
+    }
 
     @Override
     public RenderShape getRenderShape(BlockState state) {

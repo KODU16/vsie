@@ -17,8 +17,13 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -110,7 +115,23 @@ public final class DeepSpaceHudRenderer {
     }
 
     private static boolean canRender() {
-        return enabled && !MC.options.hideGui && DeepSpaceHudBridge.available();
+        return !MC.options.hideGui && DeepSpaceHudBridge.available()
+                && (enabled || hasDeepSpaceHelmet());
+    }
+
+    private static boolean hasDeepSpaceHelmet() {
+        if (MC.player == null) {
+            return false;
+        }
+        ItemStack helmet = MC.player.getItemBySlot(EquipmentSlot.HEAD);
+        if (helmet.isEmpty()) {
+            return false;
+        }
+        // DeepSpace's helmet flag activates planet inspection without the H toggle.
+        return ResourceLocation.fromNamespaceAndPath("deepspace", "deepspace_helmet")
+                .equals(BuiltInRegistries.ITEM.getKey(helmet.getItem()))
+                || helmet.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
+                .copyTag().getBoolean("deepspace_hud");
     }
 
     /** Uses the actual model bounds, so a large nearby planet wins over a farther center point. */
@@ -129,15 +150,18 @@ public final class DeepSpaceHudRenderer {
     private static void renderRelay(PoseStack pose, MultiBufferSource buffer, Vec3 camera,
                                     DeepSpaceHudBridge.Body relay) {
         EntityRenderDispatcher dispatcher = MC.getEntityRenderDispatcher();
-        renderIcon(camera, relay.center(), dispatcher, pose);
+        double relaySize = Math.max(relay.bounds().getXsize(),
+                Math.max(relay.bounds().getYsize(), relay.bounds().getZsize()));
+        renderIcon(camera, relay.center(), relaySize, dispatcher, pose);
         renderText(camera, relay.center(), dispatcher, pose, buffer,
-                Component.literal(relay.name()).withStyle(ChatFormatting.AQUA), 18.0F);
+                Component.literal(relay.name()).withStyle(ChatFormatting.AQUA), relaySize);
     }
 
-    private static void renderIcon(Vec3 camera, Vec3 target, EntityRenderDispatcher dispatcher, PoseStack pose) {
-        double distance = Math.max(1.0D, camera.distanceTo(target));
-        float scale = (float) distance * 0.1F;
-        Vec3 offset = target.subtract(camera);
+    private static void renderIcon(Vec3 camera, Vec3 target, double relaySize,
+                                   EntityRenderDispatcher dispatcher, PoseStack pose) {
+        Vec3 offset = safeRenderOffset(camera, target);
+        // Match the relay model's far-plane scale so the frame stays on the structure.
+        float scale = projectedRelaySize(camera, target, relaySize, offset) * 1.1F;
         pose.pushPose();
         try {
             pose.translate(offset.x, offset.y, offset.z);
@@ -160,11 +184,14 @@ public final class DeepSpaceHudRenderer {
     }
 
     private static void renderText(Vec3 camera, Vec3 target, EntityRenderDispatcher dispatcher,
-                                   PoseStack pose, MultiBufferSource buffer, Component text, float yOffset) {
-        float scale = 0.003F * (float) Math.max(1.0D, camera.distanceTo(target));
+                                   PoseStack pose, MultiBufferSource buffer, Component text, double relaySize) {
+        Vec3 offset = safeRenderOffset(camera, target);
+        float scale = 0.003F * (float) Math.max(1.0D, offset.length());
+        // Place the caption just below the projected model, regardless of clipping distance.
+        float yOffset = projectedRelaySize(camera, target, relaySize, offset) * 0.6F / scale;
         pose.pushPose();
         try {
-            pose.translate(target.x - camera.x, target.y - camera.y, target.z - camera.z);
+            pose.translate(offset.x, offset.y, offset.z);
             Quaternionf orientation = dispatcher.cameraOrientation();
             pose.mulPose(orientation);
             pose.scale(scale, -scale, -scale);
@@ -174,6 +201,18 @@ public final class DeepSpaceHudRenderer {
         } finally {
             pose.popPose();
         }
+    }
+
+    /** Keeps world-space markers inside the active far plane while preserving their apparent size. */
+    private static Vec3 safeRenderOffset(Vec3 camera, Vec3 target) {
+        Vec3 offset = target.subtract(camera);
+        double safeDistance = Math.max(16.0D, MC.gameRenderer.getDepthFar() * 0.45D);
+        double distance = offset.length();
+        return distance > safeDistance ? offset.scale(safeDistance / distance) : offset;
+    }
+
+    private static float projectedRelaySize(Vec3 camera, Vec3 target, double relaySize, Vec3 offset) {
+        return (float) (relaySize * offset.length() / Math.max(1.0D, camera.distanceTo(target)));
     }
 
     private static void renderPlanetPanels(GuiGraphics graphics, DeepSpaceHudBridge.Body planet, Vec3 camera) {
@@ -186,9 +225,16 @@ public final class DeepSpaceHudRenderer {
         List<Component> second = new ArrayList<>();
         second.add(Component.translatable("gui.vsie.deepspace_hud.distance",
                 String.format(Locale.ROOT, "%.1f", distanceToBounds(camera, planet.bounds()))));
-        second.add(planet.biomes().isEmpty()
+        second.add(planet.planetType().isBlank()
                 ? Component.translatable("gui.vsie.deepspace_hud.unknown_planet")
-                : Component.translatable("gui.vsie.deepspace_hud.planet_type", translatedId("biome", planet.biomes().getFirst())));
+                : Component.translatable("gui.deepspace.planet_info.planet_type",
+                        Component.translatable("gui.deepspace.planet_info.biome_type." + planet.planetType())));
+        if (!planet.scanComplete() && planet.scanTotalChunks() > 0) {
+            int percent = Math.max(0, Math.min(100,
+                    Math.round(planet.scanCompletedChunks() * 100.0F / planet.scanTotalChunks())));
+            second.add(Component.translatable("gui.vsie.deepspace_hud.surface_scanning",
+                    planet.scanCompletedChunks(), planet.scanTotalChunks(), percent));
+        }
         planet.fluids().forEach(id -> second.add(Component.literal("◆ ").append(translatedId("fluid", id))));
         planet.blocks().forEach(id -> second.add(Component.literal("◇ ").append(translatedId("block", id))));
 

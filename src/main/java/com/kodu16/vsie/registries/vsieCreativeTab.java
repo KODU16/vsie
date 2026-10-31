@@ -7,6 +7,10 @@ import com.kodu16.vsie.vsie;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ItemLike;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.CreativeModeTab.DisplayItemsGenerator;
 import net.minecraft.world.item.CreativeModeTab.ItemDisplayParameters;
@@ -29,6 +33,25 @@ public class vsieCreativeTab {
 
     public static void register(IEventBus modEventBus){
         REGISTER.register(modEventBus);
+        modEventBus.addListener(vsieCreativeTab::populateOperatorTab);
+    }
+
+    private static void populateOperatorTab(net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent event) {
+        // Every hostile device is restricted to operator utilities, including other tabs' search entries.
+        List<ItemLike> devices = new ArrayList<>();
+        devices.add(vsieBlocks.ENEMY_CORE_BLOCK.get());
+        devices.add(vsieBlocks.ENEMY_THRUSTER_BLOCK.get());
+        if (vsieBlocks.ENEMY_CANNON_BLOCK != null) devices.add(vsieBlocks.ENEMY_CANNON_BLOCK.get());
+        if (vsieBlocks.ENEMY_AUTOCANNON_BLOCK != null) devices.add(vsieBlocks.ENEMY_AUTOCANNON_BLOCK.get());
+        // Legacy tool IDs remain loadable, but do not duplicate the shared terminal in creative/search tabs.
+        for (ItemLike tool : List.of(vsieItems.CUSTOM_DEVICE_PLACER.get(), vsieItems.REGION_OBJ_EXPORT_TOOL.get(), vsieItems.WORLD_OBJ_TOOL.get()))
+            event.remove(new ItemStack(tool), CreativeModeTab.TabVisibility.PARENT_AND_SEARCH_TABS);
+        boolean operatorTab = event.getTabKey().equals(CreativeModeTabs.OP_BLOCKS) && event.hasPermissions();
+        for (ItemLike device : devices) {
+            ItemStack stack = new ItemStack(device);
+            event.remove(stack, CreativeModeTab.TabVisibility.PARENT_AND_SEARCH_TABS);
+            if (operatorTab) event.accept(stack);
+        }
     }
 
     private static class RegistrateDisplayItemsGenerator implements DisplayItemsGenerator {
@@ -45,6 +68,9 @@ public class vsieCreativeTab {
             output.accept(vsieFluids.DTFUEL.getBucket().get());
             output.accept(vsieFluids.CHARGED_PARTICLES_FUEL.getBucket().get());
             output.accept(vsieFluids.E710.getBucket().get());
+            // Culinary liquids are regular progression content.
+            output.accept(vsieFluids.ICE_CREAM_BASE.getBucket().get());
+            output.accept(vsieFluids.ICE_CREAM.getBucket().get());
 
             output.accept(vsieItems.PARTICLE_CONTAINER);
             output.accept(vsieItems.BASIC_MISSILE_ITEM);
@@ -52,20 +78,17 @@ public class vsieCreativeTab {
             output.accept(vsieBlocks.ELECTRO_MAGNET_SHELL_BLOCK);
 
             output.accept(vsieBlocks.CONTROL_SEAT_BLOCK);
-            output.accept(vsieBlocks.ENEMY_CORE_BLOCK);
-            if (vsieBlocks.ENEMY_CANNON_BLOCK != null) {
-                output.accept(vsieBlocks.ENEMY_CANNON_BLOCK);
-            }
-            if (vsieBlocks.ENEMY_AUTOCANNON_BLOCK != null) {
-                output.accept(vsieBlocks.ENEMY_AUTOCANNON_BLOCK);
-            }
+            // Keep both pilot controller variants together in the creative inventory.
+            output.accept(vsieBlocks.VEHICLE_CONTROL_SEAT_BLOCK);
 
             output.accept(vsieItems.LINKER);
             output.accept(vsieItems.IFF);
             output.accept(vsieItems.SHIELD_TOOL);
             output.accept(vsieItems.WARP_DATA_CHIP);
-            output.accept(vsieItems.CUSTOM_DEVICE_PLACER);
-            output.accept(vsieItems.REGION_OBJ_EXPORT_TOOL);
+            // One creative entry exposes all five authoring tool shapes through the Alt wheel.
+            output.accept(vsieItems.CUSTOM_TURRET_TERMINAL);
+            // Place the survival station next to the custom authoring entry.
+            output.accept(vsieBlocks.CUSTOM_CRAFTING_BENCH);
             //output.accept(vsieBlocks.BASIC_SCREEN_BLOCK);
             output.accept(vsieBlocks.REDSTONE_RELAY_BLOCK);
             output.accept(vsieBlocks.SHIELD_GENERATOR_BLOCK);

@@ -178,7 +178,10 @@ dependencies {
     // Function: lightweight contract tests verify custom turret JSON survives NBT-style round trips.
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
-    testRuntimeOnly 'com.google.code.gson:gson:2.11.0'
+    // Native geometry contracts inspect Gson trees at compile time as well as runtime.
+    testImplementation 'com.google.code.gson:gson:2.11.0'
+    // Exercise attachment transforms without loading the game renderer.
+    testImplementation 'org.joml:joml:1.10.5'
     compileOnly 'org.projectlombok:lombok:1.18.30'
     annotationProcessor 'org.projectlombok:lombok:1.18.30'
     implementation fileTree(dir: 'lib', includes: ['*.jar'], excludes: ['create-*.jar'])
@@ -259,28 +262,26 @@ var verifyControlSeatDimensionTransfer = tasks.register("verifyControlSeatDimens
                 "content/shield/ShieldGeneratorBlockEntity.java",
                 "content/misc/electromagnet_rail/structure/core/ElectroMagnetRailCoreBlockEntity.java"
         ].collect { file("src/main/java/com/kodu16/vsie/${it}").text }
+        // Verify transfer behavior directly; quiet production code must not need diagnostic log markers.
         if (!seat.contains('tag.putInt("Throttle"')
                 || !seat.contains('tag.putBoolean("WasSeatOccupied"')
                 || !seat.contains('WARP_FRAME_DIMENSION_TAG')
                 || !seat.contains('reconcileWarpFrameAfterDimensionChange()')
-                || !seat.contains('phase=TRANSIENT_STATE_CANCELLED')
+                || !seat.contains('controlseatData.cancelWarpExecutionForDimensionChange();')
                 || !serverData.contains('cancelWarpExecutionForDimensionChange()')
-                || !warpUtils.contains('phase=TELEPORT_SCHEDULED')
-                || !warpUtils.contains('phase=TELEPORT_EXECUTED')
+                || !serverData.contains('clearPendingWarpTeleport();')
+                || !warpUtils.contains('data.schedulePendingWarpTeleport(')
+                || !warpUtils.contains('ServerShipUtils.teleportKeepOrientation(subLevel, pendingTeleportPos)')
+                || !warpUtils.contains('restoreSeatPassengerAfterWarp(data, seatedPlayer)')
                 || !seat.contains("isAwaitingOccupantRestore()")
                 || !seatBase.contains('LINKED_PERIPHERAL_POSITION_FORMAT_TAG')
                 || !seatBase.contains('normalizeLoadedLinkedOffset(')
                 || !seatBase.contains('nbt.putBoolean(LINKED_PERIPHERAL_POSITION_FORMAT_TAG, true)')
                 || !seatBase.contains('shouldRemoveMissingLinkedPeripheral(')
-                || !seatBase.contains('LINK_TRACE_PREFIX')
-                || !seatBase.contains('READ_SKIPPED_PARTIAL')
-                || !seatBase.contains('MISSING_DELETE')
-                || !seatBase.contains('MISSING_RECOVERED')
-                || !seatBase.contains('phase=RESOLUTION_SNAPSHOT')
-                || seat.count('traceLinkedPeripheralResolutionIfChanged();') < 2
+                || !seatBase.contains('LINKED_PERIPHERAL_MISSING_TICKS_BEFORE_REMOVAL')
+                || !seatBase.contains('clearMissingLinkedPeripheralState(')
                 || sableTickBody.contains('tick();')
                 || seat.contains('lastServerControlGameTime')
-                || !seatRegistry.contains('REGISTRY_DIMENSION_HANDOFF')
                 || !seatRegistry.contains('SUBLEVEL_TO_CONTROL_SEAT.get(subLevelId)')
                 || !seatRegistry.contains('sameHostDimension && isControlSeatStillPresent')
                 || !seatRegistry.contains('unregisterControlSeat(owner)')
@@ -340,10 +341,13 @@ var verifyControlSeatScreenInput = tasks.register("verifyControlSeatScreenInput"
 
     doLast {
         var mouseMixin = file("src/main/java/com/kodu16/vsie/mixin/MouseInputMixin.java").text
+        // Guard all three input paths and the actual GUI predicate, without requiring per-input trace messages.
         if (!mouseMixin.contains("shouldYieldToOpenScreen()")
                 || mouseMixin.count("if (shouldYieldToOpenScreen())") < 3
-                || !mouseMixin.contains("phase=YIELD_TO_SCREEN")
-                || !mouseMixin.contains("input=SCROLL")) {
+                || !mouseMixin.contains("return Minecraft.getInstance().screen != null;")
+                || !mouseMixin.contains('method = "onMove(JDD)V"')
+                || !mouseMixin.contains('method = "onPress(JIII)V"')
+                || !mouseMixin.contains('method = "onScroll(JDD)V"')) {
             throw new GradleException("VSIE control-seat mouse capture must yield movement, buttons, and scroll to open screens")
         }
     }
@@ -500,7 +504,7 @@ var verifyCustomTurretWeapons = tasks.register("verifyCustomTurretWeapons") {
                 || !definition.contains('validateFirepoints(byId)')
                 || !editor.contains('"long_cannon".equals(selectedBone().id)')
                 || !editor.contains('firepoint_prefix_reserved')
-                || !runtime.contains('for (int index = 1; index <= definition.firepointCount; index++)')
+                || !runtime.contains('for (int index = 1; index <= definition.effectiveFirepointCount(); index++)')
                 || !runtime.contains('BeamImpact impact = traceBeam')
                 || !runtime.contains('impact.entity.hurt')
                 || !runtime.contains('tickPendingProjectileVolley()')

@@ -1,0 +1,23 @@
+{
+  "name": "07 · 配置炮塔",
+  "icon": "vsie:custom_turret_placer",
+  "category": "vsie:custom_system",
+  "sortnum": 7,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "多炮口与连接",
+      "text": "如果需要一次攻击发射多个射弹，可以按需要添加 firepoint1、firepoint2…，移动到各炮口并设置发射点间隔。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "转动与射击",
+      "text": "在设备属性中设置炮塔类型（设置为重型炮塔时需要指定HUD内名称）、开火冷却、转速和发射点间隔（仅对多炮口生效）。冷却与间隔以 tick 为单位。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "选择模式",
+      "text": "能量模式不消耗弹药且发射激光，可设置能量消耗、光束颜色与半径。非能量模式消耗弹药且发射实体射弹，可设置弹药物品 ID、弹速（格每秒）、直击实体伤害、命中后爆炸范围、寿命和弹体模型大小缩放系数，额外的，可以单独再给弹体设置一个“装饰”类型的AeroIE自定义模型作为弹体模型"
+    }
+  ]
+}

@@ -14,6 +14,10 @@ description = '''${mod_description}'''
 [[mixins]]
 config = "vsie.mixins.json"
 
+# Optional label hook; no Spawner dependency is declared or bundled.
+[[mixins]]
+config = "vsie.spawner-labels.mixins.json"
+
 [[dependencies.${mod_id}]]
 modId = "neoforge"
 type = "required"
@@ -72,6 +76,13 @@ side = "BOTH"
 
 [[dependencies.${mod_id}]]
 modId = "deepspace"
+type = "optional"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.${mod_id}]]
+modId = "sable_schematic_api"
 type = "optional"
 versionRange = "[0,)"
 ordering = "AFTER"

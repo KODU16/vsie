@@ -12,6 +12,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import org.joml.Vector3d;
 
 import java.util.ArrayDeque;
@@ -119,6 +120,19 @@ public final class CustomThrusterBlockEntity extends AbstractThrusterBlockEntity
     public List<Vec3> getCustomTrailVerticesSnapshot(int index) {
         Deque<Vec3> vertices = customTrailVertices.get(index);
         return vertices == null ? List.of() : new ArrayList<>(vertices);
+    }
+
+    public Vec3 getCustomTrailRenderWorldPoint(int index) {
+        Vector3d sampled = sampledTrailpoints.get(index);
+        if (sampled == null || level == null) {
+            return null;
+        }
+        Vec3 local = new Vec3(sampled.x, sampled.y, sampled.z);
+        var subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+        // Function: custom trail heads use the same interpolated Sable pose as the rendered engine model.
+        return subLevel instanceof ClientSubLevel clientSubLevel
+                ? clientSubLevel.renderPose().transformPosition(local)
+                : subLevel == null ? local : subLevel.logicalPose().transformPosition(local);
     }
 
     @Override

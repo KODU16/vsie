@@ -1,0 +1,18 @@
+{
+  "name": "04 · 位置、旋转中心与缩放",
+  "icon": "minecraft:armor_stand",
+  "category": "vsie:custom_system",
+  "sortnum": 4,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "镜头",
+      "text": "编辑器：在空白处左键拖动平移镜头，右键拖动旋转镜头，滚轮缩放；拖动坐标轴会修改选中骨骼（切换枢轴模式和位置模式调整枢轴点和骨骼坐标）。放置器预览：左键拖动旋转，右键或中键拖动平移，滚轮缩放。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "枢轴点与重要枢轴点",
+      "text": "枢轴和枢轴点与blockbench类似，重要枢轴点可以按下按键切换显示，便于检查"
+    }
+  ]
+}

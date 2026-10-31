@@ -1,28 +1,22 @@
 package com.kodu16.vsie.content.controlseat.functions;
 
 import com.kodu16.vsie.content.controlseat.client.ControlSeatClientData;
+import com.kodu16.vsie.content.controlseat.client.HUD.HudFrameProjection;
+import com.kodu16.vsie.content.controlseat.client.HUD.HudProjection;
+import com.kodu16.vsie.content.controlseat.client.HUD.OffscreenTargetRenderer;
+import com.kodu16.vsie.content.controlseat.client.HUD.TargetIndicatorLayout;
 import com.kodu16.vsie.content.controlseat.client.Input.ClientDataManager;
 import com.kodu16.vsie.content.controlseat.entity.ControlSeatMountEntity;
-import com.kodu16.vsie.foundation.Vec;
 import com.kodu16.vsie.vsie;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
+
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.GameRenderer;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
@@ -30,48 +24,84 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.joml.Matrix4f;
-import org.joml.Quaternionf;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 
-import java.util.HashSet;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 
 @EventBusSubscriber(value = Dist.CLIENT, modid = vsie.ID, bus = EventBusSubscriber.Bus.GAME)
 @SuppressWarnings("removal")
 public class WorldMarkerPainter {
     public static final Minecraft mc = Minecraft.getInstance();
     private static final String UNNAMED_SUBLEVEL = "[Unnamed Sublevel]";
-    private static final int HUD_MARKER_LIGHT = LightTexture.FULL_BRIGHT;
+
     private static final int TEXT_COLOR = 0xFFFFFFFF;
     private static final ResourceLocation TARGET_FRAME_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame.png");
     private static final ResourceLocation TARGET_FRAME_ENEMY_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame_enemy.png");
     private static final ResourceLocation TARGET_FRAME_ENEMY_LOCKED_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame_enemy_locked.png");
     private static final ResourceLocation TARGET_FRAME_ALLY_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame_ally.png");
     private static final int MAX_MARKER_DISTANCE = 1024;
-    private static final float MARKER_POSITION_RESPONSE_PER_SECOND = 14.0F;
-    private static final double MARKER_SMOOTHING_SNAP_DISTANCE = 256.0D;
-    private static final Map<String, Vec3> smoothedMarkerPositions = new HashMap<>();
-    private static long lastMarkerRenderTimeNanos = -1L;
 
     public static Map<String, Object> shipsData = new HashMap<>();
     public static String enemy = "";
     public static String ally = "";
     public static String lockedenemyslug = "";
     public static Vec3 playerpos = null;
+    private static OffscreenMarker offscreenMarker;
+    private static List<ScreenMarker> screenMarkers = List.of();
+    private static ClientLevel markerWorld;
+
+    private record ScreenMarker(Map<String, Object> attr, HudProjection.Point point, double distance) { }
+
+    private record OffscreenMarker(ClientLevel level, String slug, TargetIndicatorLayout.Placement placement,
+                                   Vector3f viewDirection, List<Component> rows) { }
+
+    @SubscribeEvent
+    public static void onRenderOffscreenTarget(RenderGuiLayerEvent.Post event) {
+        if (!VanillaGuiLayers.HOTBAR.equals(event.getName())) return;
+        // Consume exactly one main-world frame, including when the seat or HUD disappears before GUI rendering.
+        OffscreenMarker marker = offscreenMarker;
+        var visibleMarkers = screenMarkers;
+        ClientLevel frameWorld = markerWorld;
+        offscreenMarker = null;
+        screenMarkers = List.of();
+        markerWorld = null;
+        if (mc.options.hideGui || mc.screen != null || frameWorld != mc.level
+                || !(mc.getCameraEntity() instanceof Player player)
+                || !(player.getVehicle() instanceof ControlSeatMountEntity)) return;
+        if (!visibleMarkers.isEmpty()) {
+            var graphics = event.getGuiGraphics();
+            graphics.flush();
+            for (var visible : visibleMarkers) renderScreenMarker(graphics, visible);
+            // All marker labels share the GUI font batch; never flush once per label or touch the world buffers.
+            graphics.flush();
+        }
+        if (marker != null && marker.level() == mc.level
+                && marker.slug().equals(ClientDataManager.getClientData(player).lockedenemyslug))
+            OffscreenTargetRenderer.render(event.getGuiGraphics(), marker.placement(), marker.viewDirection(), marker.rows());
+    }
+
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_WEATHER) {
             return;
         }
+        if (event.getCamera() != mc.gameRenderer.getMainCamera()) return;
+        HudFrameProjection.capture(event);
+        offscreenMarker = null;
+        screenMarkers = List.of();
+        markerWorld = null;
         // Function: these world-space markers are part of the control-seat HUD and should hide with F1.
         if (mc.options.hideGui) {
             return;
@@ -79,63 +109,111 @@ public class WorldMarkerPainter {
 
         getRenderpos(event.getCamera().getPosition());
         if (playerpos == null) {
-            clearMarkerSmoothing();
             return;
         }
         List<RenderedShipMarker> renderedMarkers = collectRenderedMarkers();
         if (renderedMarkers.isEmpty()) {
-            clearMarkerSmoothing();
             return;
         }
-        beginHudMarkerRender();
-        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        float markerAlpha = computeSmoothingAlpha(computeFrameDeltaSeconds(), MARKER_POSITION_RESPONSE_PER_SECOND);
-        Set<String> activeMarkerKeys = new HashSet<>();
-
-        try {
-            for (RenderedShipMarker renderedMarker : renderedMarkers) {
-                String markerKey = markerKey(renderedMarker.entryKey(), renderedMarker.attr());
-                activeMarkerKeys.add(markerKey);
-                renderShipMarker(event.getPoseStack(), buffers, renderedMarker, markerKey, markerAlpha);
+        for (RenderedShipMarker marker : renderedMarkers) {
+            if (lockedenemyslug.isEmpty() || !lockedenemyslug.equals(stringValue(marker.attr().get("slug")))) continue;
+            Vec3 offset = marker.renderedCenter().subtract(playerpos);
+            // Use the actual frame matrices, including FOV, camera roll and view bobbing. Subtract in double precision first.
+            Vector4f clip = new Vector4f((float) offset.x, (float) offset.y, (float) offset.z, 1);
+            event.getModelViewMatrix().transform(clip);
+            Vector3f viewDirection = new Vector3f(clip.x, -clip.y, clip.z);
+            if (!viewDirection.isFinite() || viewDirection.lengthSquared() < 1E-12) break;
+            viewDirection.normalize();
+            event.getProjectionMatrix().transform(clip);
+            var placement = TargetIndicatorLayout.place(clip.x, clip.y, clip.w,
+                    mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
+            if (placement != null) {
+                List<Component> rows = new ArrayList<>();
+                rows.add(Component.literal("TGT").withStyle(ChatFormatting.RED));
+                rows.addAll(markerLabelRows(marker.attr(), playerpos.distanceTo(marker.renderedCenter()), true));
+                offscreenMarker = new OffscreenMarker(mc.level, lockedenemyslug, placement, viewDirection, rows);
             }
-            smoothedMarkerPositions.keySet().removeIf(key -> !activeMarkerKeys.contains(key));
+            break;
+        }
+        List<ScreenMarker> projected = new ArrayList<>();
+        int width = mc.getWindow().getGuiScaledWidth(), height = mc.getWindow().getGuiScaledHeight();
+        for (var marker : renderedMarkers) {
+            Vec3 offset = marker.renderedCenter().subtract(playerpos);
+            var point = HudProjection.point(new org.joml.Vector3d(offset.x, offset.y, offset.z),
+                    event.getModelViewMatrix(), event.getProjectionMatrix(), width, height);
+            if (point != null && point.x() >= 0 && point.x() <= width && point.y() >= 0 && point.y() <= height)
+                projected.add(new ScreenMarker(marker.attr(), point, offset.length()));
+        }
+        // Submit icons and labels in GUI space, avoiding world clip planes, fog and mutable world render batches.
+        screenMarkers = projected;
+        markerWorld = mc.level;
+    }
 
-            // Function: flush marker draw calls while depth testing is disabled so blocks cannot hide them.
-            buffers.endBatch();
+
+    private static void renderScreenMarker(GuiGraphics graphics, ScreenMarker marker) {
+        Map<String, Object> attr = marker.attr();
+        String slug = stringValue(attr.get("slug"));
+        boolean locked = !slug.isEmpty() && slug.equals(lockedenemyslug);
+        float scale = (float) (marker.distance() * marker.point().pixelsPerWorldUnit());
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            // Preserve the world billboard's angular size while retaining fractional screen coordinates.
+            pose.translate(marker.point().x(), marker.point().y(), 0);
+            pose.pushPose();
+            try {
+                float iconScale = scale * 0.1f / 16;
+                pose.scale(iconScale, iconScale, 1);
+                // Font batches may clear blending; establish it for each transparent frame texture.
+                com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+                com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+                graphics.blit(markerTexture(getPriority(enemy, ally, slug), locked), -8, -8, 0, 0, 16, 16, 16, 16);
+            } finally {
+                pose.popPose();
+            }
+            float textScale = scale * 0.003f;
+            pose.scale(textScale, textScale, 1);
+            if (locked) drawMarkerLabel(graphics, Component.literal("TGT").withStyle(ChatFormatting.RED), 6);
+            var rows = markerLabelRows(attr, marker.distance(), false);
+            for (int row = 0; row < rows.size(); row++) drawMarkerLabel(graphics, rows.get(row), 18 + row * 12);
         } finally {
-            endHudMarkerRender();
+            pose.popPose();
         }
     }
 
-    private static void renderShipMarker(PoseStack pose, MultiBufferSource buffer, RenderedShipMarker renderedMarker,
-                                         String markerKey, float markerAlpha) {
-        Map<String, Object> attr = renderedMarker.attr();
-        Vec3 rawTarget = renderedMarker.renderedCenter();
-        Vec3 target = smoothMarkerPosition(markerKey, rawTarget, markerAlpha);
+    private static void drawMarkerLabel(GuiGraphics graphics, Component label, int y) {
+        mc.font.drawInBatch(label, -mc.font.width(label) / 2f, y, TEXT_COLOR, false,
+                graphics.pose().last().pose(), graphics.bufferSource(), net.minecraft.client.gui.Font.DisplayMode.NORMAL,
+                0, net.minecraft.client.renderer.LightTexture.FULL_BRIGHT);
+    }
 
+
+    private static List<Component> markerLabelRows(Map<String, Object> attr, double distance, boolean vertical) {
+        // Keep the indicator text identical to the existing sublevel information below its target frame.
         String rawSlug = stringValue(attr.get("slug"));
-        String displayName = displayName(rawSlug);
-        int targetType = getPriority(enemy, ally, rawSlug);
-        int targetIndex = toInt(attr.get("targetIndex"));
-        double distance = Vec.Distance(playerpos, target);
-        double speed = toDouble(attr.get("speed"));
-
-        ChatFormatting nameColor = markerNameColor(targetType);
-        String indexedName = targetIndex > 0 ? "[" + targetIndex + "] " + displayName : displayName;
-        Component nameText = Component.literal(indexedName).withStyle(nameColor);
-        Component statusText = Component.literal(String.format(Locale.ROOT, "Distance %.1f m  Speed %.1f m/s", distance, speed))
-                .withStyle(ChatFormatting.WHITE);
-
-        // Function: locked targets keep a dedicated TGT line above the ship name.
-        if (rawSlug.equals(lockedenemyslug) && !rawSlug.isEmpty()) {
-            renderText(playerpos, target, mc.getEntityRenderDispatcher(), mc.font, pose, buffer,
-                    Component.literal("TGT").withStyle(ChatFormatting.RED), 0.003f, 6.0f);
+        ChatFormatting nameColor = markerNameColor(getPriority(enemy, ally, rawSlug));
+        var spawnerLabel = com.kodu16.vsie.integration.spawner.SpawnerShipLabel.from(attr);
+        List<Component> rows = new ArrayList<>();
+        if (spawnerLabel != null) {
+            var labels = spawnerLabel.lines(distance, rawSlug);
+            for (int row = 0; row < labels.size(); row++)
+                rows.add(Component.literal(labels.get(row)).withStyle(row == 0 ? ChatFormatting.WHITE : nameColor));
+        } else {
+            int index = toInt(attr.get("targetIndex"));
+            String name = (index > 0 ? "[" + index + "] " : "") + displayName(rawSlug);
+            rows.add(Component.literal(name).withStyle(nameColor));
+            // The compact arrow has one status field per row; world markers retain their original status line.
+            if (vertical) {
+                rows.add(Component.literal(String.format(Locale.ROOT, "Distance %.1f m", distance))
+                        .withStyle(ChatFormatting.WHITE));
+                rows.add(Component.literal(String.format(Locale.ROOT, "Speed %.1f m/s", toDouble(attr.get("speed"))))
+                        .withStyle(ChatFormatting.WHITE));
+            } else {
+                rows.add(Component.literal(String.format(Locale.ROOT, "Distance %.1f m  Speed %.1f m/s",
+                        distance, toDouble(attr.get("speed")))).withStyle(ChatFormatting.WHITE));
+            }
         }
-        // Function: ship markers use a fixed two-line layout so name and status do not crowd into one unreadable row.
-        renderText(playerpos, target, mc.getEntityRenderDispatcher(), mc.font, pose, buffer, nameText, 0.003f, 18.0f);
-        renderText(playerpos, target, mc.getEntityRenderDispatcher(), mc.font, pose, buffer, statusText, 0.003f, 30.0f);
-        boolean lockedEnemy = rawSlug.equals(lockedenemyslug) && !rawSlug.isEmpty();
-        renderIcon(playerpos, target, mc.getEntityRenderDispatcher(), pose, markerTexture(targetType, lockedEnemy));
+        return rows;
     }
 
     private static void getRenderpos(Vec3 cameraPos) {
@@ -150,7 +228,6 @@ public class WorldMarkerPainter {
             ally = "";
             lockedenemyslug = "";
             playerpos = null;
-            clearMarkerSmoothing();
             return;
         }
 
@@ -164,7 +241,6 @@ public class WorldMarkerPainter {
             ally = "";
             lockedenemyslug = "";
             playerpos = null;
-            clearMarkerSmoothing();
             return;
         }
         data.bindSeat(mount.getBoundBlockPos());
@@ -176,74 +252,7 @@ public class WorldMarkerPainter {
         playerpos = cameraPos;
     }
 
-    private static void renderIcon(Vec3 camPos, Vec3 targetPos, EntityRenderDispatcher dispatcher,
-                                   PoseStack pose, ResourceLocation texture) {
-        double dist = camPos.distanceTo(targetPos);
-        float finalScale = 0.1f * (float) (dist * 0.05);
-        Vec3 offset = targetPos.subtract(camPos);
-        Quaternionf cameraRot = dispatcher.cameraOrientation();
 
-        pose.pushPose();
-        try {
-            pose.translate(offset.x, offset.y, offset.z);
-            pose.mulPose(cameraRot);
-            // Function: keep item markers non-degenerate; near-zero Z scale flickers while sublevels move.
-            pose.scale(finalScale * 20, finalScale * 20, finalScale * 20);
-            drawSeeThroughMarkerQuad(pose.last().pose(), texture);
-        } finally {
-            pose.popPose();
-        }
-    }
-
-    private static void drawSeeThroughMarkerQuad(Matrix4f matrix, ResourceLocation texture) {
-        // Function: draw target-frame item textures directly because ItemRenderer render types re-enable depth testing.
-        RenderSystem.setShader(GameRenderer::getPositionTexShader);
-        RenderSystem.setShaderTexture(0, texture);
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.disableCull();
-
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
-        buffer.addVertex(matrix, -0.5f, -0.5f, 0.0f).setUv(0.0f, 1.0f);
-        buffer.addVertex(matrix, 0.5f, -0.5f, 0.0f).setUv(1.0f, 1.0f);
-        buffer.addVertex(matrix, 0.5f, 0.5f, 0.0f).setUv(1.0f, 0.0f);
-        buffer.addVertex(matrix, -0.5f, 0.5f, 0.0f).setUv(0.0f, 0.0f);
-        BufferUploader.drawWithShader(buffer.buildOrThrow());
-    }
-
-    private static void renderText(Vec3 camPos, Vec3 targetPos, EntityRenderDispatcher dispatcher,
-                                   Font font, PoseStack pose, MultiBufferSource buffer,
-                                   Component text, float scalePerBlock, float yOffset) {
-        Quaternionf cameraRot = dispatcher.cameraOrientation();
-        float scale = scalePerBlock * (float) camPos.distanceTo(targetPos);
-        float textWidth = font.width(text);
-
-        pose.pushPose();
-        try {
-            pose.translate(targetPos.x - camPos.x, targetPos.y - camPos.y, targetPos.z - camPos.z);
-            pose.mulPose(cameraRot);
-            pose.scale(scale, -scale, -scale);
-            pose.translate(0, yOffset, 0);
-            Matrix4f matrix4f = pose.last().pose();
-            // Function: see-through text keeps marker labels visible through blocks.
-            font.drawInBatch(
-                    text,
-                    -textWidth / 2f,
-                    0,
-                    TEXT_COLOR,
-                    false,
-                    matrix4f,
-                    buffer,
-                    Font.DisplayMode.SEE_THROUGH,
-                    0,
-                    HUD_MARKER_LIGHT
-            );
-        } finally {
-            pose.popPose();
-        }
-    }
 
     private static ResourceLocation markerTexture(int targetType, boolean lockedEnemy) {
         if (lockedEnemy) {
@@ -268,20 +277,7 @@ public class WorldMarkerPainter {
         return ChatFormatting.AQUA;
     }
 
-    private static void beginHudMarkerRender() {
-        // Function: world markers are HUD hints and must not be occluded by level geometry.
-        RenderSystem.disableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.disableCull();
-    }
 
-    private static void endHudMarkerRender() {
-        // Function: restore normal world rendering state after the marker batch is submitted.
-        RenderSystem.depthMask(true);
-        RenderSystem.enableDepthTest();
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
-    }
 
     public static int getPriority(String a, String b, String c) {
         if (c == null || c.isEmpty()) {
@@ -321,13 +317,6 @@ public class WorldMarkerPainter {
         return value instanceof Number number ? number.doubleValue() : 0.0D;
     }
 
-    private static String markerKey(String entryKey, Map<String, Object> attr) {
-        // Function: keep smoothing state stable for each marker across render frames.
-        String slug = stringValue(attr.get("slug"));
-        int targetIndex = toInt(attr.get("targetIndex"));
-        return entryKey + "|" + slug + "|" + targetIndex;
-    }
-
     private static List<RenderedShipMarker> collectRenderedMarkers() {
         ClientLevel level = mc.level;
         if (level == null) {
@@ -364,7 +353,7 @@ public class WorldMarkerPainter {
                 continue;
             }
 
-            renderedMarkers.add(new RenderedShipMarker(entryKey, markerAttributes(entryKey), renderedCenter));
+            renderedMarkers.add(new RenderedShipMarker(markerAttributes(entryKey), renderedCenter));
         }
         return renderedMarkers;
     }
@@ -379,20 +368,8 @@ public class WorldMarkerPainter {
         return Collections.emptyMap();
     }
 
-    private static Vec3 smoothMarkerPosition(String markerKey, Vec3 target, float alpha) {
-        Vec3 current = smoothedMarkerPositions.get(markerKey);
-        if (current == null || current.distanceTo(target) > MARKER_SMOOTHING_SNAP_DISTANCE) {
-            smoothedMarkerPositions.put(markerKey, target);
-            return target;
-        }
-
-        // Function: smooth server-updated marker positions so text and icons do not stutter between packets.
-        Vec3 smoothed = current.lerp(target, alpha);
-        smoothedMarkerPositions.put(markerKey, smoothed);
-        return smoothed;
-    }
-
-    private static Vec3 resolveRenderedSubLevelCenter(ClientSubLevel subLevel) {
+    // Shared by transient mass labels so every ship annotation follows the same interpolated bounding-box center.
+    public static Vec3 resolveRenderedSubLevelCenter(ClientSubLevel subLevel) {
         BoundingBox3ic bounds = subLevel.getPlot().getBoundingBox();
         if (bounds == null || bounds.volume() <= 0) {
             return null;
@@ -421,29 +398,6 @@ public class WorldMarkerPainter {
         return uuid == null ? null : uuid.toString();
     }
 
-    private static void clearMarkerSmoothing() {
-        // Function: reset visual interpolation when markers disappear or the player leaves the seat.
-        smoothedMarkerPositions.clear();
-        lastMarkerRenderTimeNanos = -1L;
-    }
-
-    private static float computeFrameDeltaSeconds() {
-        // Function: use real frame time so smoothing remains consistent across FPS changes.
-        long now = System.nanoTime();
-        if (lastMarkerRenderTimeNanos < 0L) {
-            lastMarkerRenderTimeNanos = now;
-            return 1f / 60f;
-        }
-        long deltaNanos = now - lastMarkerRenderTimeNanos;
-        lastMarkerRenderTimeNanos = now;
-        return Math.max(1f / 240f, Math.min(deltaNanos / 1_000_000_000f, 1f / 15f));
-    }
-
-    private static float computeSmoothingAlpha(float deltaSeconds, float responsePerSecond) {
-        // Function: convert response speed into an exponential smoothing weight.
-        return Math.max(0f, Math.min(1f, 1f - (float) Math.exp(-responsePerSecond * deltaSeconds)));
-    }
-
-    private record RenderedShipMarker(String entryKey, Map<String, Object> attr, Vec3 renderedCenter) {
+    private record RenderedShipMarker(Map<String, Object> attr, Vec3 renderedCenter) {
     }
 }

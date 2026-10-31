@@ -3,6 +3,8 @@ package com.kodu16.vsie.network.controlseat.C2S;
 import com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity;
 import com.kodu16.vsie.content.controlseat.entity.ControlSeatMountEntity;
 import com.kodu16.vsie.content.controlseat.server.ControlSeatServerData;
+import com.kodu16.vsie.content.controlseat.ControlSeatCoupling;
+import com.kodu16.vsie.content.controlseat.SeatSteeringSettings;
 import com.kodu16.vsie.content.controlseat.server.ServerShipHandler;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
@@ -26,7 +28,6 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<ControlSeatC2SPacket> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("vsie", "controlseat_c2s_controlseatc2spacket"));
     public static final StreamCodec<FriendlyByteBuf, ControlSeatC2SPacket> STREAM_CODEC = CustomPacketPayload.codec(ControlSeatC2SPacket::encode, ControlSeatC2SPacket::decode);
     private static final float CONTROL_DEADZONE = 0.025F;
-    public static final float MOUSE_TORQUE_CURVE_EXPONENT = 2.0F;
 
     public static final Logger LOGGER = LogUtils.getLogger();
     public final BlockPos pos;
@@ -37,8 +38,10 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
     public final int keys;
     public final boolean mouseLpress;
     public final boolean isViewLocked;
+    public final SeatSteeringSettings steeringSettings;
 
-    public ControlSeatC2SPacket(BlockPos pos, UUID seatEntityId, float mousex, float mousey, float roll, int keys, boolean mouseLpress, boolean isViewLocked) {
+    public ControlSeatC2SPacket(BlockPos pos, UUID seatEntityId, float mousex, float mousey, float roll, int keys,
+                                boolean mouseLpress, boolean isViewLocked, SeatSteeringSettings steeringSettings) {
         this.pos = pos;
         this.seatEntityId = seatEntityId;
         this.mousex = mousex;
@@ -47,6 +50,7 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
         this.keys = keys;
         this.mouseLpress = mouseLpress;
         this.isViewLocked = isViewLocked;
+        this.steeringSettings = steeringSettings;
     }
 
     public static void encode(ControlSeatC2SPacket pkt, FriendlyByteBuf buf) {
@@ -58,6 +62,11 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
         buf.writeVarInt(pkt.keys);
         buf.writeBoolean(pkt.mouseLpress);
         buf.writeBoolean(pkt.isViewLocked);
+        // Rate preferences accompany the pilot input; the shared record enforces server-side bounds.
+        buf.writeFloat(pkt.steeringSettings.yawDegrees());
+        buf.writeFloat(pkt.steeringSettings.pitchDegrees());
+        buf.writeFloat(pkt.steeringSettings.rollDegrees());
+        buf.writeFloat(pkt.steeringSettings.response());
     }
 
     public static ControlSeatC2SPacket decode(FriendlyByteBuf buf) {
@@ -69,7 +78,8 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
         int keys = buf.readVarInt();
         boolean mouseLpress = buf.readBoolean();
         boolean isViewLocked = buf.readBoolean();
-        return new ControlSeatC2SPacket(pos, seatEntityId, mousex, mousey, roll, keys, mouseLpress, isViewLocked);
+        var settings = new SeatSteeringSettings(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat());
+        return new ControlSeatC2SPacket(pos, seatEntityId, mousex, mousey, roll, keys, mouseLpress, isViewLocked, settings);
     }
 
     // Function: NeoForge handler entry that reuses the existing Supplier<NetworkEvent.Context> path.
@@ -106,7 +116,7 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
             int finalthrottledelta = isThrottlePressed ? 1 : (isBrakePressed ? -1 : 0);
             float yawInput = sanitizeMouseTorqueAxis(pkt.mousex);
             float pitchInput = sanitizeMouseTorqueAxis(pkt.mousey);
-            float keyboardTorqueAxisScale = ServerShipHandler.getKeyboardTorqueAxisScale();
+            float keyboardTorqueAxisScale = pkt.isViewLocked ? 1.0F : ServerShipHandler.getKeyboardTorqueAxisScale();
             // Function: invert the A/D roll sign so keyboard roll direction matches the HUD-facing pilot expectation.
             float rollInput = clampControlAxis(((isRollLeftPressed ? 1.0F : 0.0F) - (isRollRightPressed ? 1.0F : 0.0F)) * keyboardTorqueAxisScale + sanitizeControlAxis(pkt.roll));
 
@@ -116,21 +126,33 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
             }
 
             ControlSeatServerData serverData = controlSeat.getServerData();
+            serverData.steeringSettings = pkt.steeringSettings;
+            serverData.coupling.input(isThrottlePressed,isBrakePressed,(keys & Keys.HOLD_FORCE_ASSIST)!=0,
+                    (keys & Keys.HOLD_TORQUE_ASSIST)!=0,level.getGameTime());
+            serverData.applyCoupledAssists();
             serverData.isviewlocked = pkt.isViewLocked;
             int previousThrottle = serverData.getThrottle();
+            // Decay belongs to the server tick; a held direction takes effect immediately on receipt.
+            int requestedThrottle=serverData.coupling.enabled(ControlSeatCoupling.THROTTLE)
+                    ? (serverData.coupling.pressedThrottle()!=0 ? serverData.coupling.pressedThrottle() : previousThrottle)
+                    : Math.max(-100,Math.min(previousThrottle+finalthrottledelta,100));
             int appliedThrottle = previousThrottle;
             if (serverData.isAutoLevelOn) {
                 // Function: auto-level owns roll and pitch while leaving yaw and throttle inputs available.
                 rollInput = 0.0F;
                 pitchInput = 0.0F;
             }
-            if (serverData.isWarpPreparing || serverData.hasPendingWarpTeleport) {
+            // Vehicle W/S override throttle independently of view lock and mouse flight inputs.
+            if (controlSeat.applyGroundDriveInput(isWPressed, isSPressed, isRollLeftPressed, isRollRightPressed,
+                    requestedThrottle, level.getGameTime())) {
+                appliedThrottle = serverData.getThrottle();
+            } else if (serverData.isWarpPreparing || serverData.hasPendingWarpTeleport) {
                 serverData.setTorque(new Vector3d(0, 0, 0));
                 serverData.setForce(new Vector3d(0, 0, 0));
                 serverData.setThrottle(0);
                 appliedThrottle = 0;
             } else if (pkt.isViewLocked) {
-                int finalthrottle = Math.max(-100, Math.min(serverData.getThrottle() + finalthrottledelta, 100));
+                int finalthrottle = requestedThrottle;
                 // Function: locked view uses W/S and Z/C for translation; A/D always stays roll.
                 double verticalInput = (isWPressed ? 1.0D : 0.0D) - (isSPressed ? 1.0D : 0.0D);
                 double lateralInput = (isControlRightPressed ? 1.0D : 0.0D) - (isControlLeftPressed ? 1.0D : 0.0D);
@@ -145,7 +167,7 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
                         // Function: unlocked W pitches up and S pitches down in the seat-local torque coordinates.
                         : clampControlAxis(((isSPressed ? 1.0F : 0.0F) - (isWPressed ? 1.0F : 0.0F)) * keyboardTorqueAxisScale);
                 float yawKeyInput = clampControlAxis((isControlRightPressed ? 1.0F : 0.0F) - (isControlLeftPressed ? 1.0F : 0.0F));
-                int finalthrottle = Math.max(-100, Math.min(serverData.getThrottle() + finalthrottledelta, 100));
+                int finalthrottle = requestedThrottle;
                 serverData.setForce(new Vector3d(0, 0, 0));
                 serverData.setTorque(new Vector3d(rollInput, -yawKeyInput, pitchKeyInput));
                 serverData.setThrottle(finalthrottle);
@@ -179,20 +201,10 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
     }
 
     private static float sanitizeMouseTorqueAxis(float value) {
-        if (!Float.isFinite(value)) {
-            return 0.0F;
-        }
-
-        float clamped = clampControlAxis(value);
-        float magnitude = Math.abs(clamped);
-        if (magnitude < CONTROL_DEADZONE) {
-            return 0.0F;
-        }
-
-        float normalized = (magnitude - CONTROL_DEADZONE) / (1.0F - CONTROL_DEADZONE);
-        float curved = (float) Math.pow(normalized, Math.max(0.1F, MOUSE_TORQUE_CURVE_EXPONENT));
-        return Math.copySign(curved, clamped);
+        // Mouse deadzone and curve are applied once on the client; do not square an already mapped command again.
+        return Float.isFinite(value) ? clampControlAxis(value) : 0.0F;
     }
+
 
     private static float clampControlAxis(float value) {
         return Math.max(-1.0F, Math.min(1.0F, value));
@@ -222,6 +234,8 @@ public class ControlSeatC2SPacket implements CustomPacketPayload {
         public static final int KEY_S = 1 << 11;
         public static final int KEY_CONTROL_LEFT = 1 << 12;
         public static final int KEY_CONTROL_RIGHT = 1 << 13;
+        public static final int HOLD_FORCE_ASSIST = 1 << 14;
+        public static final int HOLD_TORQUE_ASSIST = 1 << 15;
     }
 
     @Override

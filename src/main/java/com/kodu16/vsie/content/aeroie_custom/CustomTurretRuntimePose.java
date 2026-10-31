@@ -45,6 +45,44 @@ public final class CustomTurretRuntimePose {
         return currentRadians + delta * ROTATION_SMOOTHING;
     }
 
+    /** Legacy caller helper; active custom renderers use the time-based RenderAxis below. */
+    public static float renderAngle(float current, float target, boolean energyTurret) {
+        return energyTurret ? smoothAngle(current, target) : (Float.isFinite(target) ? target : 0);
+    }
+
+    /** Signed shortest arc works for negative inputs and rotations crossing either wrap boundary. */
+    public static float angularDelta(float from, float to) {
+        return (float)Math.IEEEremainder((double)to - from, TWO_PI);
+    }
+
+    /** Time-based exponential tracking never restarts a transition when a new network angle arrives. */
+    public static final class RenderAxis {
+        private boolean initialized;
+        private float current;
+        private double lastFrame;
+
+        public void reset() { initialized = false; }
+
+        public float sample(float target, float speedPerTick, double time) {
+            if (!Float.isFinite(target) || !Double.isFinite(time)) return initialized ? current : 0;
+            if (!initialized || time < lastFrame || time - lastFrame > 20) {
+                initialized = true; current = wrapRadians(target); lastFrame = time; return current;
+            }
+            double elapsed = Math.max(0, time - lastFrame); lastFrame = time;
+            if (elapsed == 0) return current;
+            float delta = angularDelta(current, target);
+            if (delta == 0) return current;
+            double speed = Float.isFinite(speedPerTick) && speedPerTick > 0 ? speedPerTick : Math.PI;
+            // Scale response by travel time, not a fixed angular threshold or a fraction applied once per frame.
+            double travel = Math.min(1.0, Math.abs((double)delta) / speed);
+            double response = Math.max(0.000001, travel * 0.35);
+            double gain = -Math.expm1(-elapsed / response);
+            current = wrapRadians((float)(current + delta * gain));
+            return current;
+        }
+    }
+
+
     private static float wrapRadians(float radians) {
         float wrapped = radians % TWO_PI;
         if (wrapped >= PI) {

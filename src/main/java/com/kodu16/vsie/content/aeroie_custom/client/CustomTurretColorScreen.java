@@ -36,8 +36,9 @@ public final class CustomTurretColorScreen extends CrispScreen {
         renderBackground(graphics, mouseX, mouseY, partialTick);
         int left = (width - PICKER_SIZE - HUE_WIDTH - 18) / 2;
         int top = (height - PICKER_SIZE) / 2;
-        graphics.fill(left - 12, top - 34, left + PICKER_SIZE + HUE_WIDTH + 30,
-                top + PICKER_SIZE + 38, 0xF23A3D42);
+        // Frame the picker without tinting the HSV swatches themselves.
+        CustomEditorTheme.panel(graphics, left - 12, top - 34, PICKER_SIZE + HUE_WIDTH + 42,
+                PICKER_SIZE + 72);
         graphics.drawString(font, title, left, top - 24, 0xFF87CEFA, false);
         drawSaturationBrightness(graphics, left, top);
         drawHue(graphics, left + PICKER_SIZE + 10, top);

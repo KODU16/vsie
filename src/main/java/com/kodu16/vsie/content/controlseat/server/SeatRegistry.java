@@ -19,7 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class SeatRegistry {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final String LINK_TRACE_PREFIX = "[VSIE-LINK-TRACE]";
     public static final Map<UUID, BlockPos> SEAT_TO_CONTROLSEAT = new ConcurrentHashMap<>();
     public static final Map<ControlSeatKey, String> CONTROL_SEAT_TO_SUBLEVEL = new ConcurrentHashMap<>();
     public static final Map<String, ControlSeatKey> SUBLEVEL_TO_CONTROL_SEAT = new ConcurrentHashMap<>();
@@ -35,18 +34,14 @@ public class SeatRegistry {
         ControlSeatKey owner = SUBLEVEL_TO_CONTROL_SEAT.get(subLevelId);
         if (owner != null && !owner.equals(key)) {
             boolean sameHostDimension = owner.dimension().equals(key.dimension());
-            boolean dimensionHandoff = !sameHostDimension;
             if (sameHostDimension && isControlSeatStillPresent(level, owner, subLevel)) {
-                LOGGER.warn("{} phase=REGISTRY_DUPLICATE_REJECTED subLevel={} owner={} candidate={}",
-                        LINK_TRACE_PREFIX, subLevelId, owner, key);
+                // Duplicate ownership is a real rejection, not a routine registry trace.
+                LOGGER.warn("Rejected duplicate AeroIE control seat: subLevel={} owner={} candidate={}",
+                        subLevelId, owner, key);
                 return false;
             }
             // Function: the same Sable sublevel UUID may move between host dimensions during recreation.
             unregisterControlSeat(owner);
-            if (dimensionHandoff) {
-                LOGGER.info("{} phase=REGISTRY_DIMENSION_HANDOFF subLevel={} from={} to={}",
-                        LINK_TRACE_PREFIX, subLevelId, owner, key);
-            }
         }
 
         String previousSubLevelId = CONTROL_SEAT_TO_SUBLEVEL.put(key, subLevelId);

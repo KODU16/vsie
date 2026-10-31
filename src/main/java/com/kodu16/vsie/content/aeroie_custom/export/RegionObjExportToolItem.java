@@ -1,6 +1,7 @@
 package com.kodu16.vsie.content.aeroie_custom.export;
 
 import com.kodu16.vsie.content.aeroie_custom.export.client.RegionObjExportScreen;
+import com.kodu16.vsie.content.aeroie_custom.CustomTerminalPermissions;
 import dev.ryanhcode.sable.Sable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -30,6 +31,8 @@ public final class RegionObjExportToolItem extends Item {
         if (player == null) {
             return InteractionResult.PASS;
         }
+        // Reusable OBJ export is restricted; save-local structure tools use a separate item.
+        if (!CustomTerminalPermissions.check(player)) return InteractionResult.FAIL;
         ItemStack stack = context.getItemInHand();
         Level level = context.getLevel();
         if (player.isShiftKeyDown()) {
@@ -54,7 +57,7 @@ public final class RegionObjExportToolItem extends Item {
                     player.displayClientMessage(Component.translatable("message.vsie.region_export.dimension_mismatch"), true);
                 }
             } else if (level.isClientSide) {
-                ClientAccess.open(stack);
+                ClientAccess.open(stack, context.getHand());
             }
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
@@ -78,6 +81,8 @@ public final class RegionObjExportToolItem extends Item {
 
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        // Air use must not bypass the region export permission gate.
+        if (!CustomTerminalPermissions.check(player)) return InteractionResultHolder.fail(player.getItemInHand(hand));
         ItemStack stack = player.getItemInHand(hand);
         if (player.isShiftKeyDown()) {
             if (!level.isClientSide) {
@@ -93,7 +98,7 @@ public final class RegionObjExportToolItem extends Item {
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
         if (level.isClientSide && RegionExportSelection.complete(stack).filter(selection -> selection.isIn(level)).isPresent()) {
-            ClientAccess.open(stack);
+            ClientAccess.open(stack, hand);
             return InteractionResultHolder.success(stack);
         }
         return InteractionResultHolder.pass(stack);
@@ -114,9 +119,13 @@ public final class RegionObjExportToolItem extends Item {
 
     @OnlyIn(Dist.CLIENT)
     private static final class ClientAccess {
-        private static void open(ItemStack stack) {
+        private static void open(ItemStack stack, InteractionHand hand) {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.player == null) return;
+            // Inventory slot 40 is the offhand, independent of later hotbar selection changes.
+            int slot = hand == InteractionHand.OFF_HAND ? 40 : mc.player.getInventory().selected;
             RegionExportSelection.complete(stack).ifPresent(selection ->
-                    net.minecraft.client.Minecraft.getInstance().setScreen(new RegionObjExportScreen(selection)));
+                    mc.setScreen(new RegionObjExportScreen(selection, slot)));
         }
     }
 }

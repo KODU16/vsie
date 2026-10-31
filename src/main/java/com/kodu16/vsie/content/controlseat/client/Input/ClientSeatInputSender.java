@@ -21,6 +21,7 @@ public class ClientSeatInputSender {
     private static long lastSendMs = 0;
     private static long lastSendInputMs = 0;
     private static final boolean[] numberKeyWasDown = new boolean[4];
+    private static final boolean[] couplingKeyWasDown = new boolean[3];
 
     /** Called from the client tick while the local player is riding this control seat. */
     public static void tickSend(BlockPos pos, UUID uuid,
@@ -33,11 +34,15 @@ public class ClientSeatInputSender {
         if (mc.player == null || uuid == null || !mc.player.getUUID().equals(uuid)) return;
 
         long now = System.currentTimeMillis();
-        if (now - lastSendMs > 33) {
+        if (now - lastSendMs >= com.kodu16.vsie.config.SeatControlClientConfig.sendIntervalMillis()) {
             lastSendMs = now;
             // Function: unlocked view clears cached seat mouse state every frame, so held fire reads GLFW directly.
-            boolean liveLeftPressed = mouseLpress || GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+            boolean acceptsInput = mc.screen == null && mc.isWindowActive();
+            boolean liveLeftPressed = acceptsInput && (mouseLpress || GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS);
             int keys = 0;
+            // Held assist keys are sent continuously; coupled modes do not interpret these as toggle edges.
+            if (vsieKeyMappings.KEY_TOGGLE_FORCE_ASSIST.isDown()) keys |= ControlSeatC2SPacket.Keys.HOLD_FORCE_ASSIST;
+            if (vsieKeyMappings.KEY_TOGGLE_TORQUE_ASSIST.isDown()) keys |= ControlSeatC2SPacket.Keys.HOLD_TORQUE_ASSIST;
             if (vsieKeyMappings.KEY_THROTTLE.isDown()) keys |= ControlSeatC2SPacket.Keys.THROTTLE;
             if (vsieKeyMappings.KEY_BRAKE.isDown()) keys |= ControlSeatC2SPacket.Keys.BRAKE;
             if (vsieKeyMappings.KEY_ROLL_L.isDown()) keys |= ControlSeatC2SPacket.Keys.ROLLL;
@@ -52,12 +57,14 @@ public class ClientSeatInputSender {
             if (mc.options.keySprint.isDown()) keys |= ControlSeatC2SPacket.Keys.CTRL;
             if (liveLeftPressed) keys |= ControlSeatC2SPacket.Keys.MOUSEL;
             if (mc.mouseHandler.isRightPressed()) keys |= ControlSeatC2SPacket.Keys.MOUSER;
+            if (!acceptsInput) keys = 0;
             ModNetworking.sendToServer(
-                    new ControlSeatC2SPacket(pos, currentSeatEntityId(mc), (float) mousex, (float) mousey, (float) roll, keys, liveLeftPressed, isviewlock)
+                    new ControlSeatC2SPacket(pos, currentSeatEntityId(mc), (float) mousex, (float) mousey, (float) roll,
+                            keys, liveLeftPressed, isviewlock, com.kodu16.vsie.config.SeatControlClientConfig.steeringSettings())
             );
         }
 
-        int keysInput = collectToggleInput(mc);
+        int keysInput = mc.screen == null && mc.isWindowActive() ? collectToggleInput(mc) : 0;
         if (keysInput != 0 || now - lastSendInputMs > 200) {
             lastSendInputMs = now;
             ModNetworking.sendToServer(
@@ -77,6 +84,9 @@ public class ClientSeatInputSender {
 
     private static int collectToggleInput(Minecraft mc) {
         int keysInput = 0;
+        if (consumeCouplingToggle(vsieKeyMappings.KEY_COUPLE_THROTTLE,0)) keysInput |= ControlSeatInputC2SPacket.KeysInput.COUPLE_THROTTLE;
+        if (consumeCouplingToggle(vsieKeyMappings.KEY_COUPLE_TORQUE,1)) keysInput |= ControlSeatInputC2SPacket.KeysInput.COUPLE_TORQUE;
+        if (consumeCouplingToggle(vsieKeyMappings.KEY_COUPLE_FORCE,2)) keysInput |= ControlSeatInputC2SPacket.KeysInput.COUPLE_FORCE;
         // Function: read raw number keys so vanilla hotbar key mappings cannot swallow weapon channel toggles.
         if (consumeNumberClick(mc, 0)) keysInput |= ControlSeatInputC2SPacket.KeysInput.CHANNEL1;
         if (consumeNumberClick(mc, 1)) keysInput |= ControlSeatInputC2SPacket.KeysInput.CHANNEL2;
@@ -97,6 +107,14 @@ public class ClientSeatInputSender {
         boolean clicked = isDown && !numberKeyWasDown[index];
         numberKeyWasDown[index] = isDown;
         return clicked;
+    }
+
+    private static boolean consumeCouplingToggle(KeyMapping key,int index) {
+        // Mode switches are edges even if the OS emits repeated key presses while the key remains held.
+        boolean wasDown=couplingKeyWasDown[index];
+        boolean clicked=consumeClick(key);
+        couplingKeyWasDown[index]=key.isDown();
+        return clicked && !wasDown;
     }
 
     private static boolean consumeClick(KeyMapping keyMapping) {

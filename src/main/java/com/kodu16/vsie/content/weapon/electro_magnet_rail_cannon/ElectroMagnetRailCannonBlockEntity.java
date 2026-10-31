@@ -150,7 +150,8 @@ public class ElectroMagnetRailCannonBlockEntity extends AbstractWeaponBlockEntit
         bullet.setLaunchSubLevel(shotContext.subLevel());
         bullet.setPreciseLaunchVelocity(launchDirection);
         bullet.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        level.addFreshEntity(bullet);
+        // The template is released after its penetration configuration is captured.
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(bullet);
     }
 
     private RailShotContext resolveRailShotContext() {

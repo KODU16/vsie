@@ -5,138 +5,86 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
+import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.GeoRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
+import software.bernie.geckolib.util.RenderUtil;
 
 public class ElectroMagnetRailCoreBeamLayer extends GeoRenderLayer<ElectroMagnetRailCoreBlockEntity> {
-    private static final RenderType BEAM_RENDER_TYPE = translucentbeamrendertype.SOLID_TRANSLUCENT_BEAM;
     private static final int FULL_BRIGHT = 0xF000F0;
-    private static final float BEAM_HALF_WIDTH = 3 / 10f;
+    private static final float MODEL_SCALE = 3.0f;
 
-    public ElectroMagnetRailCoreBeamLayer(GeoRenderer<ElectroMagnetRailCoreBlockEntity> entityRendererIn) {
-        super(entityRendererIn);
+    public ElectroMagnetRailCoreBeamLayer(GeoRenderer<ElectroMagnetRailCoreBlockEntity> renderer) {
+        super(renderer);
     }
 
     @Override
-    public void render(PoseStack poseStack, ElectroMagnetRailCoreBlockEntity animatable, BakedGeoModel bakedModel,
-                       RenderType renderType, MultiBufferSource bufferSource, VertexConsumer bufferSourceBuffer,
+    public void render(PoseStack poseStack, ElectroMagnetRailCoreBlockEntity animatable, BakedGeoModel model,
+                       RenderType renderType, MultiBufferSource buffers, VertexConsumer buffer,
                        float partialTick, int packedLight, int packedOverlay) {
-        if (!animatable.hasValidTerminalBinding()) {
-            return;
+        if (!animatable.hasValidTerminalBinding()) return;
+        float length = Math.min(animatable.getBeamRenderDistance(),
+                (float) Math.sqrt(animatable.getBlockPos().distSqr(animatable.getTerminalPos())));
+        // The opening is 6 model pixels forward, enlarged by the model renderer.
+        if (length <= 6.0f / 16.0f * MODEL_SCALE) return;
+        VertexConsumer consumer = buffers.getBuffer(translucentbeamrendertype.SOLID_TRANSLUCENT_BEAM);
+        drawRail(consumer, poseStack.last(), model, "railright", 1, length);
+        drawRail(consumer, poseStack.last(), model, "railleft", -1, length);
+    }
+
+    private void drawRail(VertexConsumer consumer, PoseStack.Pose pose, BakedGeoModel model,
+                          String name, int side, float length) {
+        GeoBone main = model.getBone(name + "Main").orElse(null);
+        GeoBone upper = model.getBone(name + "Part1").orElse(null);
+        GeoBone lower = model.getBone(name + "Part2").orElse(null);
+        if (main == null || upper == null || lower == null) return;
+
+        // Match the spine rectangle and the trapezoid between the animated upper/lower rails.
+        drawSection(consumer, pose, new Vector3f[]{
+                point(main, side * 3, 1), point(main, side * 4, 1),
+                point(main, side * 4, 6), point(main, side * 3, 6)
+        }, length, side);
+        drawSection(consumer, pose, new Vector3f[]{
+                point(lower, side * 3.85f, 2), point(lower, side * 8, 2),
+                point(upper, side * 8, 5), point(upper, side * 3.85f, 5)
+        }, length, side);
+    }
+
+    private Vector3f point(GeoBone bone, float x, float y) {
+        PoseStack bones = new PoseStack();
+        applyParents(bones, bone);
+        // GeckoLib mirrors Bedrock X; the renderer's Y reversal turns -Z toward the terminal.
+        return new Vector3f(-x / 16.0f, y / 16.0f, -6.0f / 16.0f)
+                .mulPosition(bones.last().pose());
+    }
+
+    private void applyParents(PoseStack stack, GeoBone bone) {
+        if (bone.getParent() != null) applyParents(stack, bone.getParent());
+        RenderUtil.prepMatrixForBone(stack, bone);
+    }
+
+    private void drawSection(VertexConsumer consumer, PoseStack.Pose pose, Vector3f[] points,
+                             float length, int side) {
+        // End at the terminal's distance, not distance plus the model's forward offset.
+        float endZ = -length / MODEL_SCALE;
+        for (int i = 0; i < points.length; i++) {
+            Vector3f a = points[i], b = points[(i + 1) % points.length];
+            if (side < 0) { Vector3f swap = a; a = b; b = swap; }
+            Vector3f normal = new Vector3f(b.y - a.y, a.x - b.x, 0).normalize();
+            normal.mul(pose.normal()).normalize();
+            vertex(consumer, pose.pose(), normal, a.x, a.y, a.z, 0.85f);
+            vertex(consumer, pose.pose(), normal, b.x, b.y, b.z, 0.85f);
+            vertex(consumer, pose.pose(), normal, b.x, b.y, endZ, 0.15f);
+            vertex(consumer, pose.pose(), normal, a.x, a.y, endZ, 0.15f);
         }
-
-        float maxLength = (float) Math.sqrt(animatable.getBlockPos().distSqr(animatable.getTerminalPos()));
-        float beamLength = Math.min(animatable.getBeamRenderDistance(), maxLength);
-        if (beamLength <= 0.01f) {
-            return;
-        }
-
-        poseStack.pushPose();
-        poseStack.translate(0, 0.5f, 0);
-
-        VertexConsumer consumer = bufferSource.getBuffer(BEAM_RENDER_TYPE);
-        PoseStack.Pose last = poseStack.last();
-        Matrix4f pose = last.pose();
-        Matrix3f normal = last.normal();
-
-        // The renderer already rotates model-local +Z toward the bound terminal.
-        float dirX = 0.0f;
-        float dirY = 0.0f;
-        float dirZ = 1.0f;
-        float sideX = 1.0f;
-        float sideY = 0.0f;
-        float sideZ = 0.0f;
-        float upX = dirY * sideZ - dirZ * sideY;
-        float upY = dirZ * sideX - dirX * sideZ;
-        float upZ = dirX * sideY - dirY * sideX;
-
-        drawSingleBeam(consumer, pose, normal, dirX, dirY, dirZ,
-                sideX * 3.0f, sideY * 3.0f, sideZ * 3.0f, upX, upY, upZ, beamLength);
-        drawSingleBeam(consumer, pose, normal, dirX, dirY, dirZ,
-                -sideX * 3.0f, -sideY * 3.0f, -sideZ * 3.0f, upX, upY, upZ, beamLength);
-
-        poseStack.popPose();
     }
 
-    private void drawSingleBeam(VertexConsumer consumer, Matrix4f pose, Matrix3f normal,
-                                float dirX, float dirY, float dirZ,
-                                float offsetX, float offsetY, float offsetZ,
-                                float upX, float upY, float upZ,
-                                float length) {
-        float sx = offsetX;
-        float sy = offsetY;
-        float sz = offsetZ;
-        float ex = sx + dirX * length;
-        float ey = sy + dirY * length;
-        float ez = sz + dirZ * length;
-
-        float sideX = upY * dirZ - upZ * dirY;
-        float sideY = upZ * dirX - upX * dirZ;
-        float sideZ = upX * dirY - upY * dirX;
-
-        float ux = upX * BEAM_HALF_WIDTH;
-        float uy = upY * BEAM_HALF_WIDTH;
-        float uz = upZ * BEAM_HALF_WIDTH;
-
-        float vx = sideX * BEAM_HALF_WIDTH;
-        float vy = sideY * BEAM_HALF_WIDTH;
-        float vz = sideZ * BEAM_HALF_WIDTH;
-
-        float r = 0.25f;
-        float g = 0.75f;
-        float b = 1.0f;
-
-        emitQuad(consumer, pose, normal,
-                sx + ux + vx, sy + uy + vy, sz + uz + vz,
-                sx + ux - vx, sy + uy - vy, sz + uz - vz,
-                ex + ux - vx, ey + uy - vy, ez + uz - vz,
-                ex + ux + vx, ey + uy + vy, ez + uz + vz,
-                r, g, b, 0.85f, 0.15f);
-
-        emitQuad(consumer, pose, normal,
-                sx - ux - vx, sy - uy - vy, sz - uz - vz,
-                sx - ux + vx, sy - uy + vy, sz - uz + vz,
-                ex - ux + vx, ey - uy + vy, ez - uz + vz,
-                ex - ux - vx, ey - uy - vy, ez - uz - vz,
-                r, g, b, 0.85f, 0.15f);
-
-        emitQuad(consumer, pose, normal,
-                sx + ux - vx, sy + uy - vy, sz + uz - vz,
-                sx - ux - vx, sy - uy - vy, sz - uz - vz,
-                ex - ux - vx, ey - uy - vy, ez - uz - vz,
-                ex + ux - vx, ey + uy - vy, ez + uz - vz,
-                r, g, b, 0.85f, 0.15f);
-
-        emitQuad(consumer, pose, normal,
-                sx - ux + vx, sy - uy + vy, sz - uz + vz,
-                sx + ux + vx, sy + uy + vy, sz + uz + vz,
-                ex + ux + vx, ey + uy + vy, ez + uz + vz,
-                ex - ux + vx, ey - uy + vy, ez - uz + vz,
-                r, g, b, 0.85f, 0.15f);
-    }
-
-    private void emitQuad(VertexConsumer vc, Matrix4f pose, Matrix3f normal,
-                          float x1, float y1, float z1,
-                          float x2, float y2, float z2,
-                          float x3, float y3, float z3,
-                          float x4, float y4, float z4,
-                          float r, float g, float b, float alphaStart, float alphaEnd) {
-        vertex(vc, pose, normal, x1, y1, z1, r, g, b, alphaStart);
-        vertex(vc, pose, normal, x2, y2, z2, r, g, b, alphaStart);
-        vertex(vc, pose, normal, x3, y3, z3, r, g, b, alphaEnd);
-        vertex(vc, pose, normal, x4, y4, z4, r, g, b, alphaEnd);
-    }
-
-    private void vertex(VertexConsumer vc, Matrix4f pose, Matrix3f normal,
-                        float x, float y, float z,
-                        float r, float g, float b, float a) {
-        vc.addVertex(pose, x, y, z)
-                .setColor(r, g, b, a)
-                .setOverlay(0)
-                .setLight(FULL_BRIGHT)
-                .setNormal(0, 1, 0);
+    private void vertex(VertexConsumer consumer, Matrix4f pose, Vector3f normal,
+                        float x, float y, float z, float alpha) {
+        consumer.addVertex(pose, x, y, z).setColor(0.25f, 0.75f, 1.0f, alpha)
+                .setOverlay(0).setLight(FULL_BRIGHT).setNormal(normal.x, normal.y, normal.z);
     }
 }

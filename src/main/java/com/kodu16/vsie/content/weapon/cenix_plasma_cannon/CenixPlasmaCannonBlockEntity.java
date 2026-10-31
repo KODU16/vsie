@@ -73,7 +73,8 @@ public class CenixPlasmaCannonBlockEntity extends AbstractWeaponBlockEntity {
         bullet.setLaunchSubLevel(subLevel);
         bullet.setPreciseLaunchVelocity(launchDirection);
         bullet.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        level.addFreshEntity(bullet);
+        // Flight remains active outside loaded/ticking chunks without a native entity.
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(bullet);
         //LogUtils.getLogger().warn("adding cenix bullet to:"+spawnPos);
     }
 

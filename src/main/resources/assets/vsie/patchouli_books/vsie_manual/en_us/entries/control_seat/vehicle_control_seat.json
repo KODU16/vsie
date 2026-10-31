@@ -1,0 +1,37 @@
+{
+  "name": "Vehicle Control Seat",
+  "icon": "vsie:vehicle_control_seat",
+  "category": "vsie:control_seat",
+  "sortnum": 7,
+  "extra_recipe_mappings": {
+    "vsie:vehicle_control_seat": 0
+  },
+  "pages": [
+    {
+      "type": "patchouli:spotlight",
+      "item": "vsie:vehicle_control_seat",
+      "title": "Vehicle Control Seat",
+      "text": "A ground-vehicle controller with ordinary seat peripheral links, weapon channels and shields, plus support for multiple Aeronautics wheel suspensions.$(br2)Its inventory label adds a steering wheel to the seat symbol. The world model keeps its grey, white and light-blue finish."
+    },
+    {
+      "type": "patchouli:crafting",
+      "recipe": "vsie:vehicle_control_seat",
+      "text": "Craft with a Control Seat, Large Cogwheel and Iron Bars. Right-click to sit; use the Linker to connect peripherals."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Suspensions and Installation",
+      "text": "Select the Vehicle Control Seat with the Linker, then click each wheel suspension. Both must belong to the same intact subspace; links cannot cross bearings or subspaces.$(br2)Install wheel axles perpendicular to the seat forward direction. Front and rear wheels steer oppositely about the subspace bounding-box center."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Throttle and Steering",
+      "text": "100% throttle commands 256 RPM; negative throttle reverses the wheels.$(br2)W/S temporarily set +100%/-100%. Release to restore the previous throttle; holding both commands 0%.$(br2)A/D steer left/right. The steering wheel smoothly turns up to 180 degrees each way and returns to center on release or when both keys are held. View lock does not change these controls."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Features and Limits",
+      "text": "The seat applies no direct force, torque, damping, anti-gravity or auto-level control. Their HUD buttons are hidden. Native suspension and tire physics drive the wheels.$(br2)Only one control seat may be installed per subspace. Two vehicle seats, or a vehicle seat mixed with an ordinary seat, trigger the duplicate-seat explosion.$(br2)Align the vehicle manually before starting a warp."
+    }
+  ]
+}

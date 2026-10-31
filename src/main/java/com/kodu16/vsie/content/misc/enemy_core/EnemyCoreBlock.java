@@ -76,6 +76,15 @@ public class EnemyCoreBlock extends HorizontalDirectionalBlock implements Entity
     }
 
     @Override
+    public void playerDestroy(Level level, Player player, BlockPos pos, BlockState state,
+                              @Nullable BlockEntity blockEntity, ItemStack tool) {
+        // Match mechanical-block rewards: only a successful player harvest reaches this hook.
+        super.playerDestroy(level, player, pos, state, blockEntity, tool);
+        if (!level.isClientSide && !player.isCreative() && blockEntity instanceof EnemyCoreBlockEntity core)
+            core.getCoreDrops().dropOnMining(level, pos);
+    }
+
+    @Override
     protected ItemInteractionResult useItemOn(
             ItemStack stack,
             BlockState state,
@@ -104,7 +113,16 @@ public class EnemyCoreBlock extends HorizontalDirectionalBlock implements Entity
                 buffer.writeUtf(controller.getEnemyPattern(), EnemyCoreBlockEntity.MAX_PATTERN_LENGTH);
                 buffer.writeUtf(controller.getAllyPattern(), EnemyCoreBlockEntity.MAX_PATTERN_LENGTH);
                 buffer.writeDouble(controller.getOrbitRadius());
-                buffer.writeDouble(controller.getOrbitSpeed());
+                buffer.writeDouble(controller.getNormalSpeed());
+                buffer.writeDouble(controller.getMaxSpeed());
+                // Include the acceleration ceiling when opening the settings screen.
+                buffer.writeDouble(controller.getMaxAcceleration());
+                // Design count does not shrink when a linked thruster is destroyed.
+                buffer.writeVarInt(controller.getMaxEnemyThrusters());
+                buffer.writeVarInt(controller.getBoundEnemyThrusterCount());
+                buffer.writeNbt(EnemyAiData.write(controller.getAiSettings()));
+                buffer.writeDouble(controller.getSkillEnergy());
+                for (double chance : controller.getCoreDrops().chances()) buffer.writeDouble(chance);
             });
         }
         return InteractionResult.sidedSuccess(level.isClientSide);

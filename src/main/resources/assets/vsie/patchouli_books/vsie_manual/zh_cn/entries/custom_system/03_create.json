@@ -1,0 +1,18 @@
+{
+  "name": "03 · 新建并绑定第一个模型",
+  "icon": "vsie:custom_turret_terminal",
+  "category": "vsie:custom_system",
+  "sortnum": 3,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "打开编辑器",
+      "text": "使用自定义终端打开编辑器。点击“新建”，选择你需要建立的炮塔、武器、推进器或装饰。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "绑定骨骼，选择OBJ",
+      "text": "在左侧对应的骨骼组建立新骨骼，在骨骼参数中，每一个骨骼可绑定一个OBJ模型，可以缩放，平移和旋转"
+    }
+  ]
+}

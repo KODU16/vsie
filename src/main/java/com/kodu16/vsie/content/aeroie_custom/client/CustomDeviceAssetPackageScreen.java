@@ -51,10 +51,11 @@ final class CustomDeviceAssetPackageScreen extends CrispScreen {
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics, mouseX, mouseY, partialTick);
         graphics.fill(0, 0, width, height, 0xA61C1E22);
-        graphics.fill(left - 2, top - 2, left + panelWidth + 2, top + panelHeight + 2, 0xAA87CEFA);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, PANEL);
-        graphics.fill(left, top, left + panelWidth, top + 38, FRAME);
-        graphics.fill(left, top + panelHeight - 34, left + panelWidth, top + panelHeight, FRAME);
+        // The shared sprite supplies the outer border.
+        // Opaque, resizable editor framing.
+        CustomEditorTheme.panel(graphics, left, top, panelWidth, panelHeight);
+        CustomEditorTheme.strip(graphics, left + 4, top + 4, left + panelWidth - 4, top + 38);
+        CustomEditorTheme.strip(graphics, left + 4, top + panelHeight - 34, left + panelWidth - 4, top + panelHeight - 4);
         graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_asset_package.header"),
                 left + 12, top + 14, ACCENT, false);
         graphics.drawString(font, Component.literal(CustomDeviceStorage.rootForDeviceType(deviceType).toString()),
@@ -141,10 +142,9 @@ final class CustomDeviceAssetPackageScreen extends CrispScreen {
     }
 
     private static void drawButton(GuiGraphics graphics, int x, int y, int width, Component label, boolean accent) {
-        graphics.fill(x, y, x + width, y + 20, accent ? 0xCC538CA5 : 0xCC565B61);
-        graphics.fill(x, y + 18, x + width, y + 20, accent ? ACCENT : MUTED);
-        graphics.drawCenteredString(net.minecraft.client.Minecraft.getInstance().font, label, x + width / 2, y + 6,
-                accent ? TEXT : 0xFFAAC3C1);
+        // Texture, colour and label placement share the same physical press state.
+        CustomEditorTheme.buttonWithLabel(graphics, net.minecraft.client.Minecraft.getInstance().font,
+                label, x, y, width, 20, accent);
     }
 
     private static boolean inside(double x, double y, int left, int top, int width, int height) {

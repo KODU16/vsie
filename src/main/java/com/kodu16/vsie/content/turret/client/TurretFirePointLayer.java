@@ -1,6 +1,7 @@
 package com.kodu16.vsie.content.turret.client;
 
 import com.kodu16.vsie.content.turret.AbstractTurretBlockEntity;
+import com.kodu16.vsie.content.turret.TurretPointCoordinates;
 import com.kodu16.vsie.content.turret.ciws.AbstractCIWSBlockEntity;
 import com.kodu16.vsie.network.turret.TurretFirePointC2SPacket;
 import com.kodu16.vsie.registries.ModNetworking;
@@ -70,11 +71,8 @@ public class TurretFirePointLayer extends GeoRenderLayer<AbstractTurretBlockEnti
         Vector4f pivot = new Vector4f(0.0F, 0.0F, 0.0F, 1.0F);
         poseStack.last().pose().transform(pivot);
         poseStack.popPose();
-        return new Vector3d(
-                blockPos.getX() + pivot.x(),
-                blockPos.getY() + pivot.y(),
-                blockPos.getZ() + pivot.z()
-        );
+        // Built-in and custom turrets share the same precision-safe local-to-block coordinate composition.
+        return TurretPointCoordinates.fromLocal(blockPos.getX(), blockPos.getY(), blockPos.getZ(), pivot.x(), pivot.y(), pivot.z());
     }
 
     private static boolean isFinite(Vector3d value) {

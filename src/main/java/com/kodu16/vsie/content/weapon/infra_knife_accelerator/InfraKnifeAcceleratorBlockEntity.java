@@ -77,7 +77,7 @@ public class InfraKnifeAcceleratorBlockEntity extends AbstractWeaponBlockEntity 
 
     @Override
     public int getcooldown() {
-        return 3;
+        return 2;
     }
 
     @Override
@@ -125,7 +125,8 @@ public class InfraKnifeAcceleratorBlockEntity extends AbstractWeaponBlockEntity 
         bullet.setLaunchSubLevel(subLevel);
         bullet.setPreciseLaunchVelocity(spreadDirection);
         bullet.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        if (level.addFreshEntity(bullet)) {
+        // Successful data registration, not native entity tracking, commits this shot.
+        if (com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(bullet)) {
             // Function: infra-knife uses one short fire sound for each bullet entity actually spawned.
             playFireSound(level);
         }

@@ -54,7 +54,6 @@ public class HudOverlay {
     private static final float HUD_TEXT_SCALE = 0.7f;
     private static final float TURRET_MARKER_LABEL_SCALE = 0.7f;
     private static final float TURRET_MARKER_DISTANCE = 256.0f;
-    private static final float VELOCITY_MARKER_DISTANCE = 256.0f;
     private static final int TURRET_MARKER_HALF_SIZE = 5;
     private static final int VELOCITY_MARKER_HALF_SIZE = 4;
     private static final int TURRET_MARKER_LABEL_OFFSET_X = 8;
@@ -106,13 +105,14 @@ public class HudOverlay {
         GuiGraphics gg = event.getGuiGraphics();
         int sw = mc.getWindow().getGuiScaledWidth();
         int sh = mc.getWindow().getGuiScaledHeight();
-        float markerAlpha = computeSmoothingAlpha(computeFrameDeltaSeconds(), 18f);
+        float frameSeconds = computeFrameDeltaSeconds();
+        float markerAlpha = computeSmoothingAlpha(frameSeconds, 18f);
 
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         // Function: heavy turret fire-vector markers stay on the screen overlay so they remain visible even when the player looks away from the seat HUD plane.
         drawHeavyTurretMarkers(gg, controlSeat, data, sw, sh, markerAlpha);
-        drawVelocityVectorMarker(gg, data, sw, sh, markerAlpha);
+        drawVelocityVectorMarker(gg, data, sw, sh, frameSeconds);
         RenderSystem.disableBlend();
         return;
     }
@@ -170,21 +170,36 @@ public class HudOverlay {
         data.retainTurretHudMarkers(retainedMarkers);
     }
 
-    private static void drawVelocityVectorMarker(GuiGraphics gg, ControlSeatClientData data, int sw, int sh, float markerAlpha) {
-        Vector3d center = data.structureCenterWorld;
-        Vector3d velocity = data.structureVelocityWorld;
-        if (!isFiniteVector(center) || !isFiniteVector(velocity) || velocity.lengthSquared() <= 1.0E-6D) {
-            return;
+    private static void drawVelocityVectorMarker(GuiGraphics gg, ControlSeatClientData data, int sw, int sh, float frameSeconds) {
+        var velocity = data.velocityCue.sample(data.structureVelocityWorld, frameSeconds);
+        if (velocity.lengthSquared() <= 1E-6) return;
+        // A flight-path cue is a direction, not a world point anchored to a delayed center-of-mass packet.
+        var point = HudFrameProjection.direction(velocity, sw, sh);
+        if (point == null || point.x() < 0 || point.x() > sw || point.y() < 0 || point.y() > sh) return;
+        gg.flush();
+        RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionColorShader);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
+        try {
+            var buffer = com.mojang.blaze3d.vertex.Tesselator.getInstance().begin(
+                    com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS,
+                    com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR);
+            float x = point.x(), y = point.y(), half = VELOCITY_MARKER_HALF_SIZE;
+            float feather = (float) (1.25 / mc.getWindow().getGuiScale());
+            // Keep fractional GUI coordinates and smooth edges instead of jumping between rounded GUI pixels.
+            HudAntialiasing.line(buffer, gg.pose().last().pose(), new Vector3f(x - half, y, 0),
+                    new Vector3f(x + half, y, 0), 1, feather, VELOCITY_MARKER_COLOR);
+            HudAntialiasing.line(buffer, gg.pose().last().pose(), new Vector3f(x, y - half, 0),
+                    new Vector3f(x, y + half, 0), 1, feather, VELOCITY_MARKER_COLOR);
+            com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(buffer.buildOrThrow());
+        } finally {
+            RenderSystem.enableCull();
+            RenderSystem.enableDepthTest();
         }
-
-        Vector3d endpoint = new Vector3d(velocity).normalize().mul(VELOCITY_MARKER_DISTANCE).add(center);
-        ScreenPoint projectedPoint = projectWorldToScreen(new Vec3(endpoint.x, endpoint.y, endpoint.z), sw, sh);
-        if (projectedPoint == null) {
-            return;
-        }
-
-        drawPlusMarker(gg, Math.round(projectedPoint.x()), Math.round(projectedPoint.y()), VELOCITY_MARKER_HALF_SIZE, VELOCITY_MARKER_COLOR);
     }
+
 
     private static void drawPlusMarker(GuiGraphics gg, int x, int y, int halfSize, int color) {
         // Function: draw the velocity cue as two immediate quads so it does not ghost through font blending.

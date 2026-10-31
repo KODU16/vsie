@@ -1,0 +1,18 @@
+{
+  "name": "00 · Start Here",
+  "icon": "minecraft:compass",
+  "category": "vsie:custom_system",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "First, Three Ideas",
+      "text": "Models provide appearance; bones describe how parts move together; definitions store resource references, bones, and gameplay settings. Start with one simple placeable model, then add movement, firing, and effects. Most settings can be edited without writing JSON."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Choose a Route",
+      "text": "Recommended order: tools and resources → new device → model transforms → bones → settings for your device → save and place. Existing Blockbench assets can use the GeckoLib import route. Use Decoration for appearance only; prefer GeckoLib when retaining an authored skeleton and animation."
+    }
+  ]
+}

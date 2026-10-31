@@ -43,6 +43,8 @@ public class vsieClientModRegistryEvents {
             Map.entry("basic_vector_thruster", "blue"),
             Map.entry("cenix_plasma_cannon", "red"),
             Map.entry("control_seat", "blue"),
+            // Creative inventory, hotbar and menus use the vehicle-specific flat sprite.
+            Map.entry("vehicle_control_seat", "blue"),
             Map.entry("electro_magnet_rail_accelerator", "blue"),
             Map.entry("electro_magnet_rail_cannon", "red"),
             Map.entry("electro_magnet_rail_core", "blue"),
@@ -68,6 +70,8 @@ public class vsieClientModRegistryEvents {
 
     @SubscribeEvent
     public static void registerMenuScreens(RegisterMenuScreensEvent event) {
+        // Workbench slots stay synchronized through the ordinary container screen lifecycle.
+        event.register(ModMenuTypes.CUSTOM_CRAFTING_MENU.get(), com.kodu16.vsie.content.aeroie_custom.client.CustomCraftingScreen::new);
         event.register(ModMenuTypes.TURRET_MENU.get(), TurretScreen::new);
         event.register(ModMenuTypes.HEAVY_TURRET_MENU.get(), HeavyTurretScreen::new);
         event.register(ModMenuTypes.WEAPON_MENU.get(), WeaponScreen::new);
@@ -78,6 +82,8 @@ public class vsieClientModRegistryEvents {
         event.register(ModMenuTypes.CONTROL_SEAT_WARP_MENU.get(), ControlSeatWarpScreen::new);
         event.register(ModMenuTypes.ELECTRO_MAGNET_RAIL_CORE_MENU.get(), ElectroMagnetRailCoreScreen::new);
         event.register(ModMenuTypes.THRUSTER_MENU.get(), ThrusterScreen::new);
+        // Enemy thrusters expose only a maximum trail length setting.
+        event.register(ModMenuTypes.ENEMY_THRUSTER_MENU.get(), com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterScreen::new);
         event.register(ModMenuTypes.ENEMY_CORE_MENU.get(), EnemyCoreScreen::new);
         event.register(ModMenuTypes.ENEMY_CANNON_MENU.get(), EnemyCannonScreen::new);
         event.register(ModMenuTypes.ENEMY_AUTOCANNON_MENU.get(), EnemyAutocannonScreen::new);

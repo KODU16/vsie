@@ -1,0 +1,4 @@
+newmtl texture_5
+Kd 1 1 1
+Ka 0 0 0
+map_Kd vsie:block/shield_generator

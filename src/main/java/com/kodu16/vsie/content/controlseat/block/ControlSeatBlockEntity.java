@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.controlseat.block;
 
+import com.kodu16.vsie.content.controlseat.server.WarpUtils;
+
 import com.kodu16.vsie.content.controlseat.AbstractControlSeatBlockEntity;
 import com.kodu16.vsie.content.controlseat.ActiveWeaponHudInfo;
 import com.kodu16.vsie.content.controlseat.Initialize;
@@ -20,6 +22,7 @@ import com.kodu16.vsie.registries.vsieItems;
 import com.kodu16.vsie.registries.vsieSounds;
 import com.kodu16.vsie.content.turret.heavyturret.AbstractHeavyTurretBlockEntity;
 import com.kodu16.vsie.content.aeroie_custom.CustomTurretBlockEntity;
+import com.kodu16.vsie.content.shield.ShieldBalance;
 import com.kodu16.vsie.content.shield.ShieldGeneratorBlockEntity;
 import com.kodu16.vsie.content.shield.ShieldInterception;
 import com.kodu16.vsie.content.screen.AbstractScreenBlockEntity;
@@ -33,7 +36,6 @@ import com.kodu16.vsie.content.weapon.missile_launcher.block.VerticleLaunchingSl
 import com.kodu16.vsie.network.fuel.FluidThrusterProperties;
 import com.kodu16.vsie.registries.fuel.ThrusterFuelManager;
 import com.kodu16.vsie.registries.vsieFluids;
-import com.mojang.logging.LogUtils;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.fluid.SmartFluidTankBehaviour;
@@ -54,7 +56,6 @@ import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
-import org.slf4j.Logger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -108,6 +109,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
     private HolderLookup.Provider nbtRegistries;
     private Vector3d currentworldpos = new Vector3d();
     private List<ControlSeatMountEntity> seats = new ArrayList<>();
+    // Persist mount identity so block reloads and transfer callbacks resolve one exact entity.
+    private java.util.UUID seatMountUuid;
     private final ServerShipHandler serverShipHandler;
     private final AnimatableInstanceCache animationCache = new SingletonAnimatableInstanceCache(this);
 
@@ -161,7 +164,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         if (controlseatData.getPlayer() == null && level instanceof ServerLevel) {
             refreshSeatOccupancyFromWorld();
         }
-        logSeatTickDiagnostic(subLevel);
         serverShipHandler.getandsendshipdata(subLevel, getBlockPos());
     }
 
@@ -172,54 +174,22 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         }
         controlseatData.serverShip = subLevel;
         controlseatData.level = level;
-        logSeatPhysicsDiagnostic(subLevel, handle, timeStep);
-        serverShipHandler.applyForceAndTorque(subLevel, getBlockPos(), timeStep);
+        // Keep physics callbacks free of diagnostic logging and diagnostic-only allocations.
+        if (allowsDirectBodyControl()) {
+            serverShipHandler.applyForceAndTorque(subLevel, getBlockPos(), timeStep);
+        } else {
+            // Vehicle seats retain teleport completion but never push or stabilize the body.
+            tickWithoutDirectForce(subLevel, handle);
+            serverShipHandler.resetControlInput();
+        }
     }
 
-    private long lastSeatTickDiagMs;
-    private String lastSeatTickDiag = "";
-    private long lastSeatPhysicsDiagMs;
-    private String lastSeatPhysicsDiag = "";
 
-    private void logSeatTickDiagnostic(ServerSubLevel subLevel) {
-        if (level == null) {
-            return;
-        }
-        Player player = controlseatData.getPlayer();
-        Entity vehicle = player == null ? null : player.getVehicle();
-        String message = "dim=" + level.dimension().location()
-                + " subLevel=" + (subLevel == null ? "null" : subLevel.getUniqueId())
-                + " player=" + (player == null ? "null" : player.getUUID())
-                + " riding=" + (vehicle instanceof ControlSeatMountEntity)
-                + " awaitingRestore=" + isAwaitingOccupantRestore();
-        if (message.equals(lastSeatTickDiag) && System.currentTimeMillis() - lastSeatTickDiagMs < 2000L) {
-            return;
-        }
-        lastSeatTickDiag = message;
-        lastSeatTickDiagMs = System.currentTimeMillis();
-        LogUtils.getLogger().info("[VSIE-SEAT-DIAG] phase=SABLE_TICK {}", message);
-    }
 
-    private void logSeatPhysicsDiagnostic(ServerSubLevel subLevel, RigidBodyHandle handle, double timeStep) {
-        if (level == null) {
-            return;
-        }
-        MassData massData = subLevel == null ? null : subLevel.getMassTracker();
-        String mass = massData == null ? "null" : (massData.isInvalid() ? "invalid" : "valid");
-        String message = "dim=" + level.dimension().location()
-                + " subLevel=" + (subLevel == null ? "null" : subLevel.getUniqueId())
-                + " mass=" + mass
-                + " handle=" + (handle == null ? "null" : (handle.isValid() ? "valid" : "invalid"))
-                + " axes=" + (controlseatData.getDirectionForward() != null
-                        && controlseatData.getDirectionUp() != null
-                        && controlseatData.getDirectionRight() != null)
-                + " player=" + (controlseatData.getPlayer() == null ? "null" : controlseatData.getPlayer().getUUID());
-        if (message.equals(lastSeatPhysicsDiag) && System.currentTimeMillis() - lastSeatPhysicsDiagMs < 2000L) {
-            return;
-        }
-        lastSeatPhysicsDiag = message;
-        lastSeatPhysicsDiagMs = System.currentTimeMillis();
-        LogUtils.getLogger().info("[VSIE-SEAT-DIAG] phase=SABLE_PHYSICS {}", message);
+
+    // Ground controllers may complete non-propulsive work without entering the flight force solver.
+    protected void tickWithoutDirectForce(ServerSubLevel ship, RigidBodyHandle handle) {
+        WarpUtils.processPendingWarpTeleport(controlseatData, ship);
     }
 
     @Override
@@ -260,7 +230,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
 
     public void clientTick() {
-        traceLinkedPeripheralResolutionIfChanged();
         ClientTicker.tick(this);
     }
 
@@ -323,6 +292,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         tag.putBoolean("IsViewLocked", controlseatData.isviewlocked);
         // Operator-selected flight state must survive Sable's block-entity recreation.
         tag.putInt("Throttle", controlseatData.getThrottle());
+        // Persist only mode preferences, never held keys or release timers.
+        tag.putInt("CouplingModes", controlseatData.coupling.modes());
         tag.putBoolean("IsFlightAssistOn", controlseatData.isflightassiston);
         tag.putBoolean("IsForceAssistOn", controlseatData.isforceassiston);
         tag.putBoolean("IsTorqueAssistOn", controlseatData.istorqueassiston);
@@ -330,6 +301,9 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         tag.putBoolean("IsShieldOn", controlseatData.isshieldon);
         tag.putInt("LockedEnemyIndex", controlseatData.lockedenemyindex);
         tag.putBoolean("WasSeatOccupied", ride || controlseatData.getPlayer() != null);
+        if (seatMountUuid != null) {
+            tag.putUUID("SeatMountUuid", seatMountUuid);
+        }
         // Function: auto-level is a ship mode like anti-gravity and should survive block reloads.
         tag.putBoolean("IsAutoLevelOn", controlseatData.isAutoLevelOn);
         controlseatData.refreshWeaponChannelEncode();
@@ -369,6 +343,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
             controlseatData.clearWarpAlignmentSnapshot();
         }
         controlseatData.isviewlocked = tag.getBoolean("IsViewLocked");
+        controlseatData.coupling.setModes(tag.getInt("CouplingModes"));
+        controlseatData.coupling.clearInput();
         if (tag.contains("Throttle")) {
             controlseatData.setThrottle(tag.getInt("Throttle"));
         }
@@ -392,6 +368,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         }
         if (!clientPacket) {
             occupantRestoreGraceTicks = tag.getBoolean("WasSeatOccupied") ? OCCUPANT_RESTORE_GRACE_TICKS : 0;
+            seatMountUuid = tag.hasUUID("SeatMountUuid") ? tag.getUUID("SeatMountUuid") : null;
         }
         controlseatData.isAutoLevelOn = tag.getBoolean("IsAutoLevelOn");
         if (tag.contains("WeaponChannelEncode")) {
@@ -407,34 +384,38 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
     }
 
     public void tick() {
-        Logger LOGGER = LogUtils.getLogger();
-        traceLinkedPeripheralResolutionIfChanged();
         if (level.isClientSide)
             return;
         reconcileWarpFrameAfterDimensionChange();
         if (!validateSingleControlSeatForSubLevel()) {
             return;
         }
-        // Function: expose a destination mount immediately so a dimension-transfer handler can reattach the pilot.
-        ensureOccupantRestoreMount();
+        // Empty seats retain their host just like occupied seats and autonomous cores.
+        if (ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos()) instanceof ServerSubLevel ship) {
+            com.kodu16.vsie.foundation.ControllerSubLevelPolicy.ensureForceLoaded(ship);
+        }
+        // Keep one registered mount for every valid control seat, including while unoccupied.
+        ensureSeatMount();
         if (hasInitialized) {
             refreshSeatOccupancyFromWorld();
 
             controlseatData.controlSeatPos = getBlockPos();
 
-            //update
-            if (!ride) {
-                if (isAwaitingOccupantRestore()) {
-                    occupantRestoreGraceTicks--;
-                } else {
-                    removeUnoccupiedSeatMounts();
-                    controlseatData.clearSeatOccupantState();
-                    // Function: empty seat clears player input but leaves assist damping available for drift suppression.
-                    serverShipHandler.clearManualControlInput();
-                    controlseatData.setPlayer(null);
-                }
+            // Preserve saved controls while the external transfer waits for its client barrier.
+            if (!ride && isAwaitingOccupantRestore()) {
+                occupantRestoreGraceTicks--;
+            }
+            if (!ride && !isAwaitingOccupantRestore() && !controlseatData.isExternalPassengerRestorePending()) {
+                controlseatData.clearSeatOccupantState();
+                // Keep the empty mount registered under its UUID for the next explicit sit.
+                serverShipHandler.clearManualControlInput();
+                controlseatData.setPlayer(null);
             }
             this.calculatedstrength = 0;
+            // Advance coupled throttle once per server tick, not once per incoming network packet.
+            int previousCoupledThrottle=controlseatData.getThrottle();
+            tickPilotControls(level.getGameTime());
+            if (previousCoupledThrottle!=controlseatData.getThrottle()) setChanged();
             this.energyspendpertick = 0;
             this.fuelspendcurrenttick = 0;
 
@@ -447,7 +428,9 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
             updateEnergy();
             this.linkedBatteryPowerAvailableThisTick = this.totalenergyavalible > 0;
             if (this.linkedBatteryPowerAvailableThisTick) {
-                updateThruster();
+                // Wheels use native suspension physics; vehicle seats send no thruster demand.
+                if (allowsDirectBodyControl()) updateThruster();
+                else disableThrusterOutput();
                 updateWeapon();
                 updateTurret();
                 updateShield();
@@ -516,18 +499,14 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                 if (!shieldOpenFxPlayed) {
                     shieldOpenFxPlayed = playShieldOpenFx(sublevel, center);
                 }
-                AABB searchBox = ShieldInterception.searchBox(center, controlseatData.shieldradius);
+                Vec3 centerMovement=ShieldInterception.centerMovement(sublevel,center);
                 Vec3 finalCenter = center;
-                int shieldCost = Math.max(0, (int) Math.ceil(controlseatData.shieldcostperprojectile));
-                final int[] remainingShieldEnergy = {(int) Math.max(0.0D, controlseatData.avalibleshield)};
+                int shieldCostPerGenerator = ShieldBalance.projectileCostPerGenerator(
+                        controlseatData.shieldmin, controlseatData.shieldmax);
                 final boolean[] overloadTriggered = {false};
-                level.getEntitiesOfClass(Entity.class, searchBox, ShieldInterception::isCandidate).forEach(entity -> {
-
-                    if (overloadTriggered[0]) return;
-                    ShieldInterception.Hit shieldHit = ShieldInterception.findHit(entity, finalCenter, controlseatData.shieldradius);
-                    if (shieldHit == null) return;
-
-                    entity.discard();
+                // Share energy/FX handling between vanilla projectiles and the independent flight table.
+                java.util.function.Predicate<ShieldInterception.Hit> consumeHit = shieldHit -> {
+                    if (overloadTriggered[0]) return false;
                     Vec3 hitDir = shieldHit.normal();
                     Vec3 hitPoint = shieldHit.point();
                     playShieldHitFx(hitPoint, hitDir);
@@ -536,14 +515,17 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                             SoundEvents.RESPAWN_ANCHOR_DEPLETE.value(), SoundSource.BLOCKS,
                             1.0f, 1.2f + level.random.nextFloat() * 0.4f);
 
-                    if (remainingShieldEnergy[0] >= shieldCost) {
-                        SubtractShieldEnergy(shieldCost);
-                        remainingShieldEnergy[0] = Math.max(0, remainingShieldEnergy[0] - shieldCost);
-                    } else {
+                    // Each generator pays in full; a large combined reserve cannot hide an exhausted generator.
+                    if (!consumeShieldProjectileEnergy(shieldCostPerGenerator)) {
                         overloadTriggered[0] = true;
                         overloadShieldAfterIntercept();
                     }
-                });
+                    return true;
+                };
+                com.kodu16.vsie.content.shield.ShieldProjectileIndex.intercept((ServerLevel)level,
+                        finalCenter,centerMovement,controlseatData.shieldradius,consumeHit);
+                com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.intercept((ServerLevel)level,
+                        finalCenter,centerMovement,controlseatData.shieldradius,consumeHit);
                 if (!overloadTriggered[0]) {
                     RegenerateShieldEnergy((int) controlseatData.shieldregeneratepertick);
                 }
@@ -582,7 +564,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         }, 4);
         controlseatData.totalenergystorage = totalenergy;
         controlseatData.avalibleenergy = totalenergyavalible;
-        //LogUtils.getLogger().warn("detected total energy:"+controlseatData.totalenergystorage+"avalible:"+controlseatData.avalibleenergy);
 
         for (Vec3 pos : toRemove) {
             removeLinkedPeripheral(pos, 4);
@@ -604,9 +585,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             if (be instanceof AbstractThrusterBlockEntity thruster) {
                 confirmLinkedPeripheralPresent(pos, 0);
-                Logger LOGGER = LogUtils.getLogger();
                 this.energyspendpertick += thruster.getControlSeatEnergyCostPerTick();
-                //LOGGER.warn("writing to thrusters:" +blockPos+ "torque:"+controlseatData.getFinaltorque()+"force:"+controlseatData.getThrusterVisualForce());
                 // Function: control authority uses the player's per-thruster limits, not raw max thrust.
                 double forceCoefficient = thruster.getForceCoefficient();
                 double torqueCoefficient = thruster.getTorqueCoefficient();
@@ -732,6 +711,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         controlseatData.activeWeaponHudInfos = activeWeaponHudInfos;
         // Function: rail acceleration overrides player preference and forces counter-force assist off while active.
         controlseatData.isForceAssistSuppressedByAccelerator = forceAssistSuppressedByAccelerator[0];
+        controlseatData.applyCoupledAssists();
         if (forceAssistSuppressedByAccelerator[0]) {
             controlseatData.isforceassiston = false;
         }
@@ -753,18 +733,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
             return;
         }
 
-        boolean wasPreparing = controlseatData.isWarpPreparing;
-        boolean hadPendingTeleport = controlseatData.hasPendingWarpTeleport;
-        boolean hadStartSnapshot = controlseatData.hasWarpStartSnapshot;
         controlseatData.cancelWarpExecutionForDimensionChange();
         setChanged();
-        LogUtils.getLogger().info(
-                "[VSIE-WARP-TRANSFER] phase=TRANSIENT_STATE_CANCELLED seat={} sourceDimension={} destinationDimension={} "
-                        + "wasPreparing={} hadPendingTeleport={} hadStartSnapshot={} persistentTargetPreserved={}",
-                getBlockPos(), restoredWarpFrameDimension, currentDimension,
-                wasPreparing, hadPendingTeleport, hadStartSnapshot,
-                controlseatData.warpTargetPos != null && !controlseatData.warpTargetPos.equals(BlockPos.ZERO)
-        );
         restoredWarpFrameDimension = currentDimension;
     }
 
@@ -858,7 +828,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             if (be instanceof ShieldGeneratorBlockEntity shield) {
                 confirmLinkedPeripheralPresent(pos, 2);
-                Logger LOGGER = LogUtils.getLogger();
             } else {
 
                 toRemove.add(pos);
@@ -885,7 +854,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         controlseatData.shieldmin = min;
         controlseatData.shieldradius = 0.75*max;
         controlseatData.totalshield = 100000 * linkedShields.size();
-        controlseatData.shieldcostperprojectile = ((max*(max/min)*linkedShields.size()))*100;
+        // Total cost is k times the identical per-generator spacing-ratio charge.
+        controlseatData.shieldcostperprojectile = ShieldBalance.projectileCost(linkedShields.size(), min, max);
         controlseatData.shieldregeneratepertick = ((max*linkedShields.size()))*50;
         controlseatData.shieldmaxcooldowntime = (max/min)*50;
     }
@@ -916,12 +886,29 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             if (be instanceof ShieldGeneratorBlockEntity shield) {
                 confirmLinkedPeripheralPresent(pos, 2);
-                Logger LOGGER = LogUtils.getLogger();
                 avalibleshield += shield.getEnergy().getEnergyStored();
                 shield.maxreceiverate = (int) (controlseatData.shieldregeneratepertick/linkedShields.size())+10;
             }
         }, 2);
         controlseatData.avalibleshield = avalibleshield;
+    }
+
+    /** Check every reserve before debiting, preserving the existing final-intercept overload behavior. */
+    private boolean consumeShieldProjectileEnergy(int each) {
+        if (each <= 0 || linkedShields.isEmpty()) return false;
+        for (Vec3 position : linkedShields) {
+            if (!(level.getBlockEntity(BlockPos.containing(position)) instanceof ShieldGeneratorBlockEntity shield)
+                    || shield.getEnergy().extractEnergy(each, true) != each) return false;
+        }
+        for (Vec3 position : linkedShields) {
+            ShieldGeneratorBlockEntity shield = (ShieldGeneratorBlockEntity)level.getBlockEntity(BlockPos.containing(position));
+            shield.getEnergy().extractEnergy(each, false);
+            shield.setChanged();
+        }
+        // Keep the HUD reserve accurate across multiple hits in this tick.
+        avalibleshield = Math.max(0, avalibleshield - each * (double)linkedShields.size());
+        controlseatData.avalibleshield = avalibleshield;
+        return true;
     }
 
     public void SubtractShieldEnergy(int energy) {
@@ -935,7 +922,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             if (be instanceof ShieldGeneratorBlockEntity shield) {
                 confirmLinkedPeripheralPresent(pos, 2);
-                Logger LOGGER = LogUtils.getLogger();
                 shield.getEnergy().extractEnergy(eachsubtract,false);
             }
         }, 2);
@@ -1011,7 +997,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             if (be instanceof ShieldGeneratorBlockEntity shield) {
                 confirmLinkedPeripheralPresent(pos, 2);
-                int received = shield.getEnergy().receiveEnergy(remaining[0], true);
+                int received = shield.receiveEnergyFromControlSeat(this, remaining[0], true);
                 remaining[0] -= received;
                 accepted[0] += received;
             } else {
@@ -1037,7 +1023,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             if (be instanceof ShieldGeneratorBlockEntity shield) {
                 confirmLinkedPeripheralPresent(pos, 2);
-                int received = shield.getEnergy().receiveEnergy(remaining[0], false);
+                int received = shield.receiveEnergyFromControlSeat(this, remaining[0], false);
                 remaining[0] -= received;
                 charged[0] += received;
                 if (received > 0) {
@@ -1437,7 +1423,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
             controlseatData.warpE710Insufficient = false;
         }
-        //LogUtils.getLogger().warn("detected total energy:"+controlseatData.totalenergystorage+"avalible:"+controlseatData.avalibleenergy);
 
         for (Vec3 pos : toRemove) {
             removeLinkedPeripheral(pos, 5);
@@ -1627,7 +1612,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         if (player.level().isClientSide) {
             return false;
         }
-        final Logger LOGGER = LogUtils.getLogger();
         //player.displayClientMessage(Component.literal("server side, executing sit logic"), true);
 
         if (!force && player.getVehicle() instanceof ControlSeatMountEntity seat && seats.contains(seat)) {
@@ -1637,7 +1621,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
         ServerLevel serverLevel = (ServerLevel) player.level();
         controlseatData.setPlayer(player);
-        //LOGGER.warn(String.valueOf(Component.literal("seated player detected:"+controlseatData.getPlayer()+" uuid:"+controlseatData.getPlayer().getUUID())));
         return startRiding(force, getBlockPos(), getBlockState(), serverLevel);
     }
 
@@ -1709,6 +1692,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         entity.yRotO = yaw;
         entity.setDeltaMovement(0, 0, 0);
         level.addFreshEntityWithPassengers(entity);
+        seatMountUuid = entity.getUUID();
+        setChanged();
         SeatRegistry.SEAT_TO_CONTROLSEAT.put(entity.getUUID(), pos);
         return entity;
     }
@@ -1721,26 +1706,24 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
 
         for (int i = seats.size() - 1; i >= 0; i--) {
             ControlSeatMountEntity seat = seats.get(i);
-            if (!seat.isVehicle()) {
-                SeatRegistry.SEAT_TO_CONTROLSEAT.remove(seat.getUUID());
-                seat.discard();
-                seats.remove(i);
-
-            } else if (!seat.isAlive()) {
+            if (!seat.isAlive()) {
                 SeatRegistry.SEAT_TO_CONTROLSEAT.remove(seat.getUUID());
                 seats.remove(i);
             }
         }
 
-        ControlSeatMountEntity seat = spawnSeat(blockPos, state, level);
+        ControlSeatMountEntity seat = findRegisteredSeat(level, blockPos);
+        if (seat == null) {
+            seat = spawnSeat(blockPos, state, level);
+            seats.add(seat);
+        }
         ride = player.startRiding(seat, force);
 
         if (ride) {
-            seats.add(seat);
             // Initialize mouse handler when the player sits down
         } else {
-            SeatRegistry.SEAT_TO_CONTROLSEAT.remove(seat.getUUID());
-            seat.discard();
+            // Keep the mount alive for the next explicit sit or transfer restore.
+            SeatRegistry.SEAT_TO_CONTROLSEAT.put(seat.getUUID(), blockPos);
         }
         return ride;
     }
@@ -1755,32 +1738,29 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
-        BlockState state = getBlockState();
-        Vec3 mountPos = getSeatMountPosition(getBlockPos(), state);
-        AABB searchBox = new AABB(mountPos, mountPos).inflate(1.25D, 1.25D, 1.25D);
-
-
-        seats.removeIf(seat -> seat == null || !seat.isAlive());
-
-        Player seatedPlayer = null;
-        for (ControlSeatMountEntity seatEntity : serverLevel.getEntitiesOfClass(ControlSeatMountEntity.class, searchBox, Entity::isAlive)) {
-            if (!seatEntity.getBoundBlockPos().equals(getBlockPos())) {
-                continue;
-            }
-            if (!seats.contains(seatEntity)) {
-                seats.add(seatEntity);
-            }
-            SeatRegistry.SEAT_TO_CONTROLSEAT.put(seatEntity.getUUID(), getBlockPos());
-
-            if (seatedPlayer == null && !seatEntity.getPassengers().isEmpty() && seatEntity.getPassengers().get(0) instanceof Player playerPassenger) {
-                seatedPlayer = playerPassenger;
-            }
+        // Keep the live passenger relationship authoritative when entity UUID lookup briefly misses the mount.
+        Player currentPlayer = controlseatData.getPlayer();
+        ControlSeatMountEntity currentMount = currentPlayer != null
+                && currentPlayer.getVehicle() instanceof ControlSeatMountEntity mount ? mount : null;
+        if (currentMount != null && currentMount.isAlive() && currentMount.level() == serverLevel
+                && currentMount.getUUID().equals(seatMountUuid)
+                && getBlockPos().equals(currentMount.getBoundBlockPos())
+                && currentMount.hasPassenger(currentPlayer)) {
+            confirmExternalPassengerRestore(currentPlayer, currentMount);
+            return;
         }
+        seats.removeIf(seat -> seat == null || !seat.isAlive());
+        ControlSeatMountEntity seat = findRegisteredSeat(serverLevel, getBlockPos());
+        Player seatedPlayer = seat != null && seat.getFirstPassenger() instanceof Player player ? player : null;
 
         if (seatedPlayer != null) {
             ride = true;
             occupantRestoreGraceTicks = 0;
+            controlseatData.externalPassengerRestorePending = false;
             controlseatData.setPlayer(seatedPlayer);
+        } else if (controlseatData.isExternalPassengerRestorePending()) {
+            // DeepSpace is still rebuilding the mount; keep the previous pilot state.
+            return;
         } else {
             ride = false;
             controlseatData.setPlayer(null);
@@ -1796,38 +1776,90 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         return occupantRestoreGraceTicks > 0;
     }
 
-    private void ensureOccupantRestoreMount() {
-        if (!isAwaitingOccupantRestore() || !(level instanceof ServerLevel serverLevel)) {
+    /** Rebuilds this seat's mount synchronously and hands its exact IDs to the transfer owner. */
+    public void prepareExternalPassengerRestore(Player player, java.util.function.BiConsumer<java.util.UUID, Integer> onReady) {
+        if (!(level instanceof ServerLevel serverLevel) || player == null || player.level() != level
+                || onReady == null || !validateSingleControlSeatForSubLevel()) {
             return;
         }
-        for (ControlSeatMountEntity seat : seats) {
-            if (seat != null && seat.isAlive() && seat.getBoundBlockPos().equals(getBlockPos())) {
-                return;
-            }
+        ensureSeatMount();
+        ControlSeatMountEntity seat = findRegisteredSeat(serverLevel, getBlockPos());
+        if (seat == null || (!seat.getPassengers().isEmpty() && !seat.hasPassenger(player))) {
+            return;
         }
-        ControlSeatMountEntity seat = spawnSeat(getBlockPos(), getBlockState(), serverLevel);
-        seats.add(seat);
-        LogUtils.getLogger().info(
-                "[VSIE-SEAT-TRANSFER] phase=RESTORE_MOUNT_SPAWNED dimension={} seatPos={} mount={} graceTicks={}",
-                serverLevel.dimension().location(),
-                getBlockPos(),
-                seat.getUUID(),
-                occupantRestoreGraceTicks
-        );
+        if (player.getVehicle() != seat) {
+            beginExternalPassengerRestore(player);
+        }
+        // The callback is immediate: DeepSpace can now resolve by ID without a spatial query.
+        onReady.accept(seat.getUUID(), seat.getId());
     }
 
-    private void removeUnoccupiedSeatMounts() {
-        for (int index = seats.size() - 1; index >= 0; index--) {
-            ControlSeatMountEntity seat = seats.get(index);
-            if (seat != null && seat.isAlive() && seat.isVehicle()) {
-                continue;
-            }
-            if (seat != null) {
-                SeatRegistry.SEAT_TO_CONTROLSEAT.remove(seat.getUUID());
-                seat.discard();
-            }
-            seats.remove(index);
+    /** Preserves pilot state until the external transfer confirms its riding link. */
+    public void beginExternalPassengerRestore(Player player) {
+        if (level == null || level.isClientSide || player == null || player.level() != level) {
+            return;
         }
+        controlseatData.externalPassengerRestorePending = true;
+        controlseatData.setPlayer(player);
+        occupantRestoreGraceTicks = OCCUPANT_RESTORE_GRACE_TICKS;
+    }
+
+    /**
+     * Commits a passenger relationship restored by an external dimension-transfer system.
+     */
+    public boolean confirmExternalPassengerRestore(Player player, ControlSeatMountEntity seat) {
+        if (level == null || level.isClientSide || player == null || seat == null
+                || player.level() != level || seat.level() != level || seat.isRemoved()
+                || !seat.getUUID().equals(seatMountUuid) || player.getVehicle() != seat
+                || !seat.getBoundBlockPos().equals(getBlockPos())) {
+            return false;
+        }
+        if (!seats.contains(seat)) {
+            seats.add(seat);
+        }
+        SeatRegistry.SEAT_TO_CONTROLSEAT.put(seat.getUUID(), getBlockPos());
+        ride = true;
+        occupantRestoreGraceTicks = 0;
+        controlseatData.externalPassengerRestorePending = false;
+        controlseatData.setPlayer(player);
+        return true;
+    }
+
+    private void ensureSeatMount() {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        ControlSeatMountEntity seat = findRegisteredSeat(serverLevel, getBlockPos());
+        if (seat == null) {
+            seat = spawnSeat(getBlockPos(), getBlockState(), serverLevel);
+            seats.add(seat);
+        } else if (!seats.contains(seat)) {
+            seats.add(seat);
+        }
+    }
+
+    /** Resolves the mount owned by this block using its UUID, independent of spatial indexing. */
+    private ControlSeatMountEntity findRegisteredSeat(ServerLevel serverLevel, BlockPos blockPos) {
+        Entity entity = seatMountUuid == null ? null : serverLevel.getEntity(seatMountUuid);
+        if (entity == null && seatMountUuid != null) {
+            // Sable can temporarily omit a live mount from the level UUID index during plot tracking.
+            entity = seats.stream()
+                    .filter(seat -> seat != null && seatMountUuid.equals(seat.getUUID()))
+                    .findFirst().orElse(null);
+        }
+        if (entity instanceof ControlSeatMountEntity seat && seat.isAlive()
+                && seat.level() == serverLevel && blockPos.equals(seat.getBoundBlockPos())) {
+            SeatRegistry.SEAT_TO_CONTROLSEAT.put(seat.getUUID(), blockPos);
+            return seat;
+        }
+        return null;
+    }
+
+    /** Validates control packets against this block's exact mount, not a matching plot coordinate. */
+    public boolean ownsSeatMount(ControlSeatMountEntity mount) {
+        return mount != null && level == mount.level() && !mount.isRemoved()
+                && mount.getUUID().equals(seatMountUuid)
+                && getBlockPos().equals(mount.getBoundBlockPos());
     }
 
     public FluidThrusterProperties getFuelProperties(Fluid fluid) {

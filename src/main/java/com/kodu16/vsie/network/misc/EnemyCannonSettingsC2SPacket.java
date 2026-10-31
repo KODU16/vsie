@@ -14,7 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-public record EnemyCannonSettingsC2SPacket(BlockPos pos, int chargeCount, int cooldownTicks)
+public record EnemyCannonSettingsC2SPacket(BlockPos pos, int chargeCount, int cooldownTicks, double projectileSpeed, int projectileLifetimeTicks)
         implements CustomPacketPayload {
     public static final Type<EnemyCannonSettingsC2SPacket> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(vsie.ID, "enemy_cannon_settings")
@@ -26,17 +26,21 @@ public record EnemyCannonSettingsC2SPacket(BlockPos pos, int chargeCount, int co
         buffer.writeBlockPos(packet.pos);
         buffer.writeVarInt(packet.chargeCount);
         buffer.writeVarInt(packet.cooldownTicks);
+        // Numeric ballistics use the same ordering in the menu and save payloads.
+        buffer.writeDouble(packet.projectileSpeed);
+        buffer.writeVarInt(packet.projectileLifetimeTicks);
     }
 
     private static EnemyCannonSettingsC2SPacket decode(FriendlyByteBuf buffer) {
-        return new EnemyCannonSettingsC2SPacket(buffer.readBlockPos(), buffer.readVarInt(), buffer.readVarInt());
+        return new EnemyCannonSettingsC2SPacket(buffer.readBlockPos(), buffer.readVarInt(), buffer.readVarInt(), buffer.readDouble(), buffer.readVarInt());
     }
 
     public static void handle(EnemyCannonSettingsC2SPacket packet, IPayloadContext context) {
         context.enqueueWork(() -> {
             if (!(context.player() instanceof ServerPlayer player)
                     || !(player.containerMenu instanceof EnemyCannonContainerMenu menu)
-                    || !menu.getBlockPosition().equals(packet.pos)) {
+                    || !menu.getBlockPosition().equals(packet.pos)
+                    || !Double.isFinite(packet.projectileSpeed) || packet.projectileSpeed <= 0 || packet.projectileLifetimeTicks < 1) {
                 return;
             }
             BlockEntity blockEntity = player.serverLevel().getBlockEntity(packet.pos);
@@ -48,7 +52,7 @@ public record EnemyCannonSettingsC2SPacket(BlockPos pos, int chargeCount, int co
                 return;
             }
             // Function: clamp crafted packet values again on the authoritative server.
-            cannon.applySettings(packet.chargeCount, packet.cooldownTicks);
+            cannon.applySettings(packet.chargeCount, packet.cooldownTicks, packet.projectileSpeed, packet.projectileLifetimeTicks);
         });
     }
 

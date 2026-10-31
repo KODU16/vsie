@@ -1,8 +1,12 @@
 package com.kodu16.vsie.content.bullet;
 
 import com.kodu16.vsie.foundation.ServerShipUtils;
-import com.kodu16.vsie.foundation.projectile.ProjectileCorridorManager;
-import com.kodu16.vsie.foundation.projectile.ProjectileMotionPath;
+import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
+import com.kodu16.vsie.foundation.projectile.ProjectileVisualMath;
+import com.kodu16.vsie.foundation.projectile.ProjectileFlightManager;
+import com.kodu16.vsie.foundation.projectile.TerrainCollisionCache;
+import com.kodu16.vsie.foundation.projectile.ProjectileWorldQueryGuard;
+import com.kodu16.vsie.foundation.projectile.CachedFlightProjectile;
 import com.kodu16.vsie.registries.vsieSounds;
 import com.kodu16.vsie.utility.FxData;
 import com.kodu16.vsie.utility.vsieFxHelper;
@@ -22,9 +26,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -34,16 +36,10 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import rbasamoyai.ritchiesprojectilelib.RPLTags;
-import rbasamoyai.ritchiesprojectilelib.RitchiesProjectileLib;
 
-import java.util.List;
 import java.util.UUID;
 
-public abstract class AbstractBulletEntity extends Projectile {
-    private record PortalTraceContext(Level level, Vec3 from, Vec3 to) {
-    }
-
+public abstract class AbstractBulletEntity extends Projectile implements CachedFlightProjectile {
     private static final EntityDataAccessor<Float> DATA_LAUNCH_DIR_X =
             SynchedEntityData.defineId(AbstractBulletEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_LAUNCH_DIR_Y =
@@ -52,15 +48,9 @@ public abstract class AbstractBulletEntity extends Projectile {
             SynchedEntityData.defineId(AbstractBulletEntity.class, EntityDataSerializers.FLOAT);
 
     private static final int DEFAULT_MAX_LIFETIME_TICKS = 20 * 15;
-    private static final int MAX_UNLOADED_CHUNK_WAIT_TICKS = 20;
-    private static final double CHUNK_EDGE_EPSILON = 1.0E-6D;
-    private static final double CLIENT_HARD_SNAP_DISTANCE_SQR = 48.0D * 48.0D;
-    private static final double CLIENT_POSITION_PULL = 0.18D;
     private static final double CLIENT_VELOCITY_LERP = 0.55D;
-    private static final double CLIENT_MAX_CORRECTION_SPEED_FACTOR = 0.45D;
 
     private int lifeTime = 0;
-    private int unloadedChunkWaitTicks = 0;
     private boolean clientMotionFilterReady = false;
     private boolean localVelocityUpdate = false;
     private int clientTicksSincePreciseSync = 0;
@@ -80,6 +70,55 @@ public abstract class AbstractBulletEntity extends Projectile {
 
     public BulletData getDataBase() {
         return dataBase;
+    }
+
+    @Override
+    public com.kodu16.vsie.foundation.projectile.ManagedProjectile managedFlight() {
+        // Flight owns remaining lifetime and subtype configuration, never this launch template.
+        var state = new com.kodu16.vsie.foundation.projectile.ManagedProjectile(getUUID(), (ServerLevel)level(), getType(),
+                com.kodu16.vsie.foundation.projectile.ManagedProjectile.Kind.BULLET, position(),
+                getDeltaMovement().lengthSqr() == 0 ? Vec3.ZERO : getDeltaMovement().normalize().scale(getSpeed()),
+                lifeTime, getMaxLifeTime(), managedData());
+        state.launchShip = launchSubLevelId;
+        state.owner = getOwner() == null ? null : getOwner().getUUID();
+        state.radius = Math.max(.3, getBbWidth() * .5); state.eyeHeight = getEyeHeight();
+        state.fxStart = startemitticks(); state.fxEnd = stopemitticks();
+        state.effects = photonEffects();
+        return state;
+    }
+
+    @Override public CompoundTag managedData() {
+        CompoundTag data = new CompoundTag(); addAdditionalSaveData(data); return data;
+    }
+
+    @Override public void restoreManaged(CompoundTag data, int age) {
+        readAdditionalSaveData(data); lifeTime = age; tickCount = age;
+    }
+    @Override public void managedLaunchShip(UUID ship) { launchSubLevelId = ship; }
+
+    @Override public void managedHit(HitResult hit) {
+        // Reuse subtype impact semantics without registering this short-lived callback object in the world.
+        if (hit instanceof EntityHitResult entityHit) {
+            onHitEntity(entityHit);
+            if (shouldDiscardAfterEntityHit(entityHit)) discard();
+        } else if (hit instanceof BlockHitResult blockHit) {
+            if (isNetherPortalHit(blockHit)) destroyNetherPortalBlock(blockHit);
+            if (breaksBlocksEnabled()) onHitBlock(blockHit);
+            if (!breaksBlocksEnabled() || shouldDiscardAfterBlockHit(blockHit)) discard();
+        }
+    }
+
+    @Override public void managedAfterMove(HitResult hit) { afterServerBulletMove(hit); }
+    @Override public void managedExpire() { explodeAndDiscardAfterLifetime(); }
+
+    @Override
+    public java.util.List<com.kodu16.vsie.foundation.projectile.ProjectileFxSpec> photonEffects() {
+        // Seed first-tick FX at the spawn point, before a high-speed bullet travels its first segment.
+        if (tickCount + 1 < startemitticks() || tickCount > stopemitticks()) return java.util.List.of();
+        FxData data = getDataBase().getFxData();
+        FxData.FxUnit unit = data == null ? null : data.resolveUnit(FxData::getAwakeFx);
+        return unit == null || unit.getId() == null ? java.util.List.of()
+                : java.util.List.of(new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(unit.getId()));
     }
 
     public boolean breaksBlocksEnabled() {
@@ -109,8 +148,15 @@ public abstract class AbstractBulletEntity extends Projectile {
 
     @Override
     public void tick() {
+        // Vanilla damage/explosion callbacks may inspect neighbors; keep those reads non-loading too.
+        try (var ignored = ProjectileWorldQueryGuard.enter(this.level())) {
+            tickProjectile();
+        }
+    }
+
+    private void tickProjectile() {
         // Advance vanilla entity counters so tickCount-based FX windows follow the real entity lifetime.
-        super.tick();
+        if (!ProjectileFlightManager.isDetached(this)) super.tick();
 
         if (!lifecycleFxStarted && this.tickCount >= startemitticks() && this.tickCount <= stopemitticks()) {
             if (this.level().isClientSide()) {
@@ -131,28 +177,19 @@ public abstract class AbstractBulletEntity extends Projectile {
             return;
         }
 
-        ServerLevel serverLevel = (ServerLevel) this.level();
-        ProjectileCorridorManager.update(this, start, movement);
-        List<ProjectileMotionPath.ChunkStep> motionPath = ProjectileMotionPath.trace(start.x, start.z, end.x, end.z);
-        requestPreciseMotionChunkLoading(serverLevel, motionPath);
-        double loadedEndT = findFirstUnloadedChunkT(serverLevel, motionPath);
-        boolean enteredUnloadedChunk = loadedEndT < 1.0D;
-        double movementEndT = enteredUnloadedChunk ? Math.max(0.0D, loadedEndT - CHUNK_EDGE_EPSILON) : 1.0D;
-        Vec3 collisionEnd = start.lerp(end, movementEndT);
-        Vec3 serverMoveEnd = enteredUnloadedChunk ? collisionEnd : end;
-        if (movementEndT <= CHUNK_EDGE_EPSILON) {
-            // Keep loading and lifetime state alive, but never touch collision indexes in an unavailable chunk.
-            unloadedChunkWaitTicks++;
-            if (unloadedChunkWaitTicks >= MAX_UNLOADED_CHUNK_WAIT_TICKS) {
-                this.discard();
-                return;
-            }
-            this.setPos(serverMoveEnd);
-            finishServerBulletMove(missAt(start, start.subtract(movement)), true);
+        ProjectileFlightManager.beginTick(this);
+        HitResult hitResult;
+        try {
+            hitResult = ProjectileFlightManager.trace(this, start, end, launchSubLevelId, this::canHitEntity);
+        } catch (TerrainCollisionCache.PendingRead pending) {
+            finishServerBulletMove(missAt(start, start.subtract(movement)), false);
             return;
         }
-        HitResult hitResult = findCollisionInEligibleChunks(serverLevel, start, end, motionPath, movementEndT);
-
+        if (hitResult instanceof BlockHitResult blockHit && blockHit.getType() == HitResult.Type.BLOCK
+                && !ProjectileFlightManager.impactReady(this, blockHit)) {
+            // The manager silently discards cached hits in unloaded chunks; do not run hit/movement FX callbacks.
+            return;
+        }
 
         if (hitResult.getType() == HitResult.Type.ENTITY) {
 
@@ -186,17 +223,7 @@ public abstract class AbstractBulletEntity extends Projectile {
             }
         }
 
-        if (enteredUnloadedChunk) {
-            // Function: keep bullets in entity-ticking chunks until RPL's batched force loader catches up.
-            unloadedChunkWaitTicks++;
-            if (unloadedChunkWaitTicks >= MAX_UNLOADED_CHUNK_WAIT_TICKS) {
-                this.discard();
-                return;
-            }
-        } else {
-            unloadedChunkWaitTicks = 0;
-        }
-        this.setPos(serverMoveEnd);
+        ProjectileFlightManager.move(this, end);
         finishServerBulletMove(hitResult, true);
     }
 
@@ -209,7 +236,7 @@ public abstract class AbstractBulletEntity extends Projectile {
     }
 
     protected void afterServerBulletMove(HitResult hitResult) {
-        // Function: piercing bullets can keep moving after a collision while normal bullets keep the default discard path.
+        // Compatibility hook for external subclasses; built-in penetration is settled entirely on contact.
     }
 
     protected boolean isCurrentChunkCollisionEligible() {
@@ -218,49 +245,11 @@ public abstract class AbstractBulletEntity extends Projectile {
         }
         int chunkX = SectionPos.blockToSectionCoord(Mth.floor(this.getX()));
         int chunkZ = SectionPos.blockToSectionCoord(Mth.floor(this.getZ()));
-        return ProjectileCorridorManager.isCollisionEligible(serverLevel, chunkX, chunkZ);
+        return serverLevel.getChunkSource().getChunkNow(chunkX, chunkZ) != null;
     }
 
     protected boolean canBulletBreakBlock(Level level, BlockPos pos, BlockState state) {
         return level.isLoaded(pos) && !state.isAir() && state.getDestroySpeed(level, pos) >= 0.0F;
-    }
-
-    private BlockHitResult findFirstNetherPortalHit(Vec3 from, Vec3 to) {
-        if (from.equals(to)) {
-            return null;
-        }
-        PortalTraceContext context = new PortalTraceContext(this.level(), from, to);
-        return BlockGetter.traverseBlocks(from, to, context, (traceContext, pos) -> {
-            Level traceLevel = traceContext.level();
-            if (!traceLevel.isLoaded(pos)) {
-                return null;
-            }
-            BlockState state = traceLevel.getBlockState(pos);
-            if (!state.is(Blocks.NETHER_PORTAL)) {
-                return null;
-            }
-            BlockHitResult shapeHit = state.getShape(traceLevel, pos).clip(traceContext.from(), traceContext.to(), pos);
-            if (shapeHit != null) {
-                return shapeHit;
-            }
-            Vec3 direction = traceContext.to().subtract(traceContext.from());
-            return new BlockHitResult(Vec3.atCenterOf(pos), Direction.getNearest(direction.x, direction.y, direction.z), pos.immutable(), false);
-        }, traceContext -> null);
-    }
-
-    private boolean isCloserHit(Vec3 from, BlockHitResult candidate, HitResult current) {
-        if (current.getType() == HitResult.Type.MISS) {
-            return true;
-        }
-        return from.distanceToSqr(candidate.getLocation()) < from.distanceToSqr(current.getLocation());
-    }
-
-    private boolean isLaunchSubLevelBlock(BlockPos pos) {
-        if (launchSubLevelId == null || this.level() == null) {
-            return false;
-        }
-        SubLevel hitSubLevel = ServerShipUtils.getSubLevelAtBlockPos(this.level(), pos);
-        return hitSubLevel != null && launchSubLevelId.equals(hitSubLevel.getUniqueId());
     }
 
     private boolean isNetherPortalHit(BlockHitResult result) {
@@ -318,6 +307,7 @@ public abstract class AbstractBulletEntity extends Projectile {
                         continue;
                     }
                     BlockPos targetPos = center.offset(x, y, z);
+                    if (!level.isLoaded(targetPos)) continue; // Blast damage must not load neighboring chunks.
                     BlockState state = level.getBlockState(targetPos);
                     if (!canBulletBreakBlock(level, targetPos, state)) {
                         continue;
@@ -332,6 +322,7 @@ public abstract class AbstractBulletEntity extends Projectile {
     }
 
     protected boolean breakBlockAsMined(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) return false; // Query loaded terrain only.
         BlockState state = level.getBlockState(pos);
         if (!canBulletBreakBlock(level, pos, state)) {
             return false;
@@ -383,11 +374,14 @@ public abstract class AbstractBulletEntity extends Projectile {
             clientSyncVelocity = syncedMovement;
         }
 
-        // Function: start prediction from the latest server sample; adding one tick here made fast bullets overshoot every precise sync.
-        Vec3 predictedServerPosition = clientSyncPosition.add(clientSyncVelocity.scale(clientTicksSincePreciseSync));
+        // Compare end-of-tick positions; feeding position error into velocity caused repeated overshoot and trail gaps.
+        Vec3 predictedServerPosition = clientSyncPosition.add(clientSyncVelocity.scale(clientTicksSincePreciseSync + 1));
         clientTicksSincePreciseSync++;
-        Vec3 positionError = predictedServerPosition.subtract(clientVisualPosition);
-        if (positionError.lengthSqr() > CLIENT_HARD_SNAP_DISTANCE_SQR) {
+        Vec3 velocityTarget = clientSyncVelocity.lengthSqr() > 1.0E-10D ? clientSyncVelocity : syncedMovement;
+        clientVisualVelocity = clientVisualVelocity.lerp(velocityTarget, CLIENT_VELOCITY_LERP);
+        Vec3 nextPosition = clientVisualPosition.add(clientVisualVelocity);
+        Vec3 positionError = predictedServerPosition.subtract(nextPosition);
+        if (positionError.lengthSqr() > ProjectileVisualMath.snapDistanceSquared(getSpeed())) {
             clientVisualPosition = predictedServerPosition;
             clientVisualVelocity = clientSyncVelocity;
             this.setPos(clientVisualPosition);
@@ -395,24 +389,12 @@ public abstract class AbstractBulletEntity extends Projectile {
             return;
         }
 
-        Vec3 velocityTarget = clientSyncVelocity.lengthSqr() > 1.0E-10D ? clientSyncVelocity : syncedMovement;
-        Vec3 velocityCorrection = velocityTarget.subtract(clientVisualVelocity).scale(CLIENT_VELOCITY_LERP);
-        Vec3 positionCorrection = clampLength(
-                positionError.scale(CLIENT_POSITION_PULL),
-                Math.max(getSpeed() * CLIENT_MAX_CORRECTION_SPEED_FACTOR, 0.25D)
-        );
-        clientVisualVelocity = clientVisualVelocity.add(velocityCorrection).add(positionCorrection);
-        clientVisualPosition = clientVisualPosition.add(clientVisualVelocity);
+        // Correct position without changing the physical trail velocity.
+        Vec3 positionCorrection = positionError.lengthSqr() < 1.0E-10 ? Vec3.ZERO
+                : positionError.normalize().scale(ProjectileVisualMath.correction(positionError.length(),getSpeed()));
+        clientVisualPosition = nextPosition.add(positionCorrection);
         this.setPos(clientVisualPosition);
         updateClientFilteredRotation(clientVisualVelocity);
-    }
-
-    private Vec3 clampLength(Vec3 vector, double maxLength) {
-        double lengthSqr = vector.lengthSqr();
-        if (lengthSqr <= maxLength * maxLength || lengthSqr < 1.0E-10D) {
-            return vector;
-        }
-        return vector.normalize().scale(maxLength);
     }
 
     private void updateClientFilteredRotation(Vec3 movement) {
@@ -435,8 +417,8 @@ public abstract class AbstractBulletEntity extends Projectile {
             Vec3 sampledVelocity = target.subtract(clientSyncPosition)
                     .scale(1.0D / Math.max(1, clientTicksSincePreciseSync));
             if (sampledVelocity.lengthSqr() > 1.0E-10D) {
-                // Function: precise position samples preserve direction even when vanilla velocity packets are clamped.
-                clientSyncVelocity = normalizeClientSyncVelocity(sampledVelocity);
+                // Constant-flight bullets have an explicit direction; packet timing must not bend their trails.
+                clientSyncVelocity = normalizeClientSyncVelocity(sampledVelocity, true);
             }
         }
         clientSyncPosition = target;
@@ -444,7 +426,7 @@ public abstract class AbstractBulletEntity extends Projectile {
         clientSyncXRot = xRot;
         clientTicksSincePreciseSync = 0;
 
-        if (!clientMotionFilterReady || this.position().distanceToSqr(target) > CLIENT_HARD_SNAP_DISTANCE_SQR) {
+        if (!clientMotionFilterReady || this.position().distanceToSqr(target) > ProjectileVisualMath.snapDistanceSquared(getSpeed())) {
             clientMotionFilterReady = true;
             clientVisualPosition = target;
             clientVisualVelocity = normalizeClientSyncVelocity(this.getDeltaMovement(), true);
@@ -466,10 +448,6 @@ public abstract class AbstractBulletEntity extends Projectile {
         }
     }
 
-    private Vec3 normalizeClientSyncVelocity(Vec3 velocity) {
-        return normalizeClientSyncVelocity(velocity, false);
-    }
-
     private Vec3 normalizeClientSyncVelocity(Vec3 velocity, boolean preferLaunchDirection) {
         if (velocity.lengthSqr() < 1.0E-10D) {
             return Vec3.ZERO;
@@ -480,7 +458,8 @@ public abstract class AbstractBulletEntity extends Projectile {
             return velocity;
         }
 
-        if (preferLaunchDirection && this.level() != null && this.level().isClientSide() && !clientMotionFilterReady) {
+        if (preferLaunchDirection && this.level() != null && this.level().isClientSide()) {
+            // Vanilla clamps each motion component independently, so restoring only the length changes direction.
             Vec3 launchDirection = getSyncedLaunchDirection();
             if (launchDirection.lengthSqr() > 1.0E-10D) {
                 return launchDirection.normalize().scale(speed);
@@ -502,20 +481,15 @@ public abstract class AbstractBulletEntity extends Projectile {
         setPreciseLaunchDirection(direction);
         Vec3 normalized = direction.lengthSqr() < 1.0E-10D ? Vec3.ZERO : direction.normalize();
         this.setDeltaMovement(normalized.scale(getSpeed()));
-        if (this.level() instanceof ServerLevel serverLevel) {
-            ProjectileCorridorManager.update(this, this.position(), this.getDeltaMovement());
-            Vec3 end = this.position().add(this.getDeltaMovement());
-            requestPreciseMotionChunkLoading(
-                    serverLevel,
-                    ProjectileMotionPath.trace(this.getX(), this.getZ(), end.x, end.z)
-            );
-        }
     }
+
+    // Share the launch offset with turret prediction so flight time starts at the actual spawn position.
+    public static final double MUZZLE_SPAWN_BACK_OFFSET = 2.0D;
 
     public static Vec3 spawnBehindMuzzle(Vec3 muzzle, Vec3 direction) {
         Vec3 normalized = direction.lengthSqr() < 1.0E-10D ? Vec3.ZERO : direction.normalize();
         // Function: mirror CBC's stable launch setup by spawning just behind the muzzle along the same shot axis.
-        return muzzle.subtract(normalized.scale(2.0D));
+        return muzzle.subtract(normalized.scale(MUZZLE_SPAWN_BACK_OFFSET));
     }
 
     private Vec3 getSyncedLaunchDirection() {
@@ -540,138 +514,6 @@ public abstract class AbstractBulletEntity extends Projectile {
         }
     }
 
-    private void requestPreciseMotionChunkLoading(
-            ServerLevel serverLevel, List<ProjectileMotionPath.ChunkStep> motionPath
-    ) {
-        if (!this.getType().is(RPLTags.PRECISE_MOTION)) {
-            return;
-        }
-        // Reuse the movement trace so RPL and readiness checks never traverse the same path twice.
-        for (ProjectileMotionPath.ChunkStep step : motionPath) {
-            RitchiesProjectileLib.queueForceLoad(serverLevel, step.x(), step.z());
-        }
-    }
-
-    private HitResult findCollisionInEligibleChunks(
-            ServerLevel level,
-            Vec3 start,
-            Vec3 end,
-            List<ProjectileMotionPath.ChunkStep> motionPath,
-            double movementEndT
-    ) {
-        if (movementEndT <= CHUNK_EDGE_EPSILON) {
-            return missAt(start, start.subtract(end.subtract(start)));
-        }
-
-        int index = 0;
-        while (index < motionPath.size()) {
-            ProjectileMotionPath.ChunkStep step = motionPath.get(index);
-            if (step.entryT() >= movementEndT) {
-                break;
-            }
-            if (ProjectileCorridorManager.isCollisionEligible(level, step.x(), step.z())) {
-                double segmentStartT = step.entryT() + (index == 0 ? 0.0D : CHUNK_EDGE_EPSILON);
-                double segmentEndT = index + 1 < motionPath.size()
-                        ? motionPath.get(index + 1).entryT() - CHUNK_EDGE_EPSILON
-                        : movementEndT;
-                segmentEndT = Math.min(segmentEndT, movementEndT);
-                if (segmentEndT > segmentStartT) {
-                    Vec3 segmentStart = start.lerp(end, segmentStartT);
-                    Vec3 segmentEnd = start.lerp(end, segmentEndT);
-                    HitResult result = scanCollisionSegment(
-                            level, start, segmentStart, segmentEnd, step.x(), step.z()
-                    );
-                    if (result.getType() != HitResult.Type.MISS) {
-                        return result;
-                    }
-                }
-            }
-            index++;
-        }
-        Vec3 movementEnd = start.lerp(end, movementEndT);
-        return missAt(movementEnd, start);
-    }
-
-    private HitResult scanCollisionSegment(
-            ServerLevel level,
-            Vec3 movementStart,
-            Vec3 segmentStart,
-            Vec3 segmentEnd,
-            int chunkX,
-            int chunkZ
-    ) {
-        BlockHitResult blockHit = level.clip(new ClipContext(
-                segmentStart,
-                segmentEnd,
-                ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE,
-                this
-        ));
-        Vec3 entityEnd = blockHit.getType() == HitResult.Type.MISS ? segmentEnd : blockHit.getLocation();
-        AABB rawSweptBounds = this.getBoundingBox()
-                .move(segmentStart.subtract(movementStart))
-                .expandTowards(entityEnd.subtract(segmentStart))
-                .inflate(1.0D);
-        double chunkMinX = chunkX * 16.0D;
-        double chunkMinZ = chunkZ * 16.0D;
-        double chunkMaxX = chunkMinX + 16.0D - CHUNK_EDGE_EPSILON;
-        double chunkMaxZ = chunkMinZ + 16.0D - CHUNK_EDGE_EPSILON;
-        AABB sweptBounds = new AABB(
-                Math.max(rawSweptBounds.minX, chunkMinX),
-                rawSweptBounds.minY,
-                Math.max(rawSweptBounds.minZ, chunkMinZ),
-                Math.min(rawSweptBounds.maxX, chunkMaxX),
-                rawSweptBounds.maxY,
-                Math.min(rawSweptBounds.maxZ, chunkMaxZ)
-        );
-        EntityHitResult entityHit = sweptBounds.getXsize() <= 0.0D || sweptBounds.getZsize() <= 0.0D
-                ? null
-                : ProjectileUtil.getEntityHitResult(
-                        this,
-                        segmentStart,
-                        entityEnd,
-                        sweptBounds,
-                        this::canHitEntity,
-                        Double.MAX_VALUE
-                );
-        HitResult result = entityHit == null ? blockHit : entityHit;
-        if (result.getType() == HitResult.Type.BLOCK
-                && isLaunchSubLevelBlock(((BlockHitResult) result).getBlockPos())) {
-            result = missAt(segmentEnd, segmentStart);
-        }
-
-        BlockHitResult portalHit = findFirstNetherPortalHit(segmentStart, segmentEnd);
-        if (portalHit != null
-                && !isLaunchSubLevelBlock(portalHit.getBlockPos())
-                && isCloserHit(segmentStart, portalHit, result)) {
-            result = portalHit;
-        }
-        return result;
-    }
-
-    private double findFirstUnloadedChunkT(
-            ServerLevel level, List<ProjectileMotionPath.ChunkStep> motionPath
-    ) {
-        for (ProjectileMotionPath.ChunkStep step : motionPath) {
-            if (!isChunkEntityTicking(level, step.x(), step.z())) {
-                return step.entryT();
-            }
-        }
-        return 1.0D;
-    }
-
-    private boolean isChunkEntityTicking(Level level, int chunkX, int chunkZ) {
-        if (!level.getChunkSource().hasChunk(chunkX, chunkZ)) {
-            return false;
-        }
-        if (!(level instanceof ServerLevel serverLevel)) {
-            return true;
-        }
-        BlockPos chunkOrigin = new BlockPos(SectionPos.sectionToBlockCoord(chunkX), 0, SectionPos.sectionToBlockCoord(chunkZ));
-        // Function: bullets must only move into chunks where the entity itself will keep ticking.
-        return serverLevel.isPositionEntityTicking(chunkOrigin);
-    }
-
     private BlockHitResult missAt(Vec3 location, Vec3 previous) {
         Vec3 direction = previous.subtract(location);
         return BlockHitResult.miss(location, Direction.getNearest(direction.x, direction.y, direction.z), BlockPos.containing(location));
@@ -683,9 +525,22 @@ public abstract class AbstractBulletEntity extends Projectile {
     }
 
     @Override
+    public boolean shouldBeSaved() {
+        // Shots are transient and managed separately while outside entity-ticking chunks.
+        return false;
+    }
+
+    @Override
     public void remove(Entity.RemovalReason removalReason) {
-        ProjectileCorridorManager.untrack(this);
-        playDestroySoundOnce();
+        if (!this.level().isClientSide() && removalReason == Entity.RemovalReason.UNLOADED_TO_CHUNK) {
+            super.remove(removalReason);
+            ProjectileFlightManager.unloaded(this);
+            return;
+        }
+        if (!ProjectileFlightManager.isDetaching(this)) {
+            ProjectileFlightManager.untrack(this);
+            playDestroySoundOnce();
+        }
         super.remove(removalReason);
     }
 
@@ -771,7 +626,7 @@ public abstract class AbstractBulletEntity extends Projectile {
     public abstract int startemitticks();
     public abstract int stopemitticks();
     protected void startLifecycleFx(FX fx) {
-        var effect = new EntityEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
+        var effect = new ProjectileEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
         // Function: lifecycle bullet FX must stay attached to the entity instead of being force-killed on start.
         effect.setForcedDeath(false);
         effect.start();

@@ -5,7 +5,6 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import com.kodu16.vsie.content.turret.heavyturret.AbstractHeavyTurretBlockEntity;
-import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -15,12 +14,10 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraftforge.network.NetworkEvent;
 
 import java.util.function.Supplier;
-import org.slf4j.Logger;
 
 public class HeavyTurretC2SPacket implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<HeavyTurretC2SPacket> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("vsie", "turret_heavyturretc2spacket"));
     public static final StreamCodec<FriendlyByteBuf, HeavyTurretC2SPacket> STREAM_CODEC = CustomPacketPayload.codec(HeavyTurretC2SPacket::encode, HeavyTurretC2SPacket::decode);
-    public static final Logger LOGGER = LogUtils.getLogger();
     public final BlockPos pos;
     public final int changetype;
     public HeavyTurretC2SPacket(BlockPos pos, int changetype) {
@@ -68,13 +65,11 @@ public class HeavyTurretC2SPacket implements CustomPacketPayload {
                 int fireType = changetype - 100;
                 // Function: each heavy turret subclass decides which fire modes are selectable.
                 heavyturret.modifyFireType(fireType);
-                LogUtils.getLogger().warn("C2S:setting heavy turret fire type to:" + fireType);
             } else {
                 if (changetype < 1 || changetype > 4) {
                     return;
                 }
                 heavyturret.modifyChannel(changetype);
-                LogUtils.getLogger().warn("C2S:changing heavy turret channel:" + changetype);
             }
             heavyturret.markUpdated();
         });

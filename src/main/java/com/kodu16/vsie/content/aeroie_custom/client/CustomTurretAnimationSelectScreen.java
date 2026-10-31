@@ -19,20 +19,22 @@ final class CustomTurretAnimationSelectScreen extends CrispScreen {
     private static final int MUTED = 0xFF789B9D;
 
     private final Consumer<String> onSelect;
+    private final String deviceType;
     private final Runnable onCancel;
     private List<String> files = List.of();
     private int selected;
     private int firstVisible;
 
-    CustomTurretAnimationSelectScreen(Consumer<String> onSelect, Runnable onCancel) {
+    CustomTurretAnimationSelectScreen(String deviceType, Consumer<String> onSelect, Runnable onCancel) {
         super(Component.translatable("screen.vsie.custom_turret_editor.fire_animation_select"));
         this.onSelect = onSelect;
+        this.deviceType = deviceType;
         this.onCancel = onCancel;
     }
 
     @Override
     protected void init() {
-        files = CustomTurretAnimationResources.scanAnimationFiles();
+        files = CustomTurretAnimationResources.scanAnimationFiles(deviceType);
         selected = Math.min(selected, Math.max(0, files.size() - 1));
         firstVisible = Math.min(firstVisible, Math.max(0, files.size() - 1));
     }
@@ -44,12 +46,13 @@ final class CustomTurretAnimationSelectScreen extends CrispScreen {
         int height = Math.min(260, this.height - 30);
         int left = (this.width - width) / 2;
         int top = (this.height - height) / 2;
-        graphics.fill(left - 2, top - 2, left + width + 2, top + height + 2, 0xAA87CEFA);
-        graphics.fill(left, top, left + width, top + height, PANEL);
-        graphics.fill(left, top, left + width, top + 24, FRAME);
+        // The shared sprite supplies the outer border.
+        // Opaque, resizable editor framing.
+        CustomEditorTheme.panel(graphics, left, top, width, height);
+        CustomEditorTheme.strip(graphics, left + 4, top + 4, left + width - 4, top + 24);
         graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_editor.fire_animation_select"),
                 left + 8, top + 8, ACCENT, false);
-        graphics.drawString(font, Component.literal(CustomDeviceStorage.turretRoot().toString()),
+        graphics.drawString(font, Component.literal(CustomDeviceStorage.rootForDeviceType(deviceType).toString()),
                 left + 8, top + height - 18, MUTED, false);
         if (files.isEmpty()) {
             graphics.drawWordWrap(font, Component.translatable("screen.vsie.custom_turret_editor.fire_animation_empty"),
@@ -71,14 +74,15 @@ final class CustomTurretAnimationSelectScreen extends CrispScreen {
                 Component.translatable("screen.vsie.custom_turret_editor.fire_animation_clear"), false);
         drawButton(graphics, left + width - 86, top + height - 44, 76, 20,
                 Component.translatable("screen.vsie.custom_turret_editor.fire_animation_bind"), !files.isEmpty());
-        super.render(graphics, mouseX, mouseY, partialTick);
+        // Avoid painting the background twice over this modal.
+        for (var widget : renderables) widget.render(graphics, mouseX, mouseY, partialTick);
     }
 
     private void drawButton(GuiGraphics graphics, int x, int y, int width, int height,
                             Component label, boolean active) {
-        graphics.fill(x, y, x + width, y + height, active ? 0xFF4F86A0 : 0xFF565B61);
-        graphics.fill(x, y + height - 2, x + width, y + height, ACCENT);
-        graphics.drawCenteredString(font, label, x + width / 2, y + 6, TEXT);
+        // Texture, colour and label placement share the same physical press state.
+        CustomEditorTheme.buttonWithLabel(graphics, net.minecraft.client.Minecraft.getInstance().font,
+                label, x, y, width, height, active);
     }
 
     @Override

@@ -91,6 +91,10 @@ public final class DeepSpaceHudBridge {
                 List<Object> fluidSamples = (List<Object>) api.getSampledFluids.invoke(planet);
                 @SuppressWarnings("unchecked")
                 List<Object> blockSamples = (List<Object>) api.getSampledBlocks.invoke(planet);
+                int scanCompleted = (int) api.getSurfaceScanCompletedChunks.invoke(planet);
+                int scanTotal = (int) api.getSurfaceScanTotalChunks.invoke(planet);
+                boolean scanComplete = "COMPLETE".equals(api.getSurfaceScanStatus.invoke(planet).toString());
+                String planetType = (String) api.getPlanetTypeBiome.invoke(planet);
                 bodies.add(new Body(
                         (String) api.getName.invoke(planet),
                         (Vec3) api.getCenter.invoke(planet),
@@ -99,7 +103,11 @@ public final class DeepSpaceHudBridge {
                         (String) api.getDiscovererName.invoke(planet),
                         sampleIds(api, biomeSamples, 1),
                         sampleIds(api, fluidSamples, 5),
-                        sampleIds(api, blockSamples, 5)
+                        sampleIds(api, blockSamples, 5),
+                        scanCompleted,
+                        scanTotal,
+                        scanComplete,
+                        planetType
                 ));
             }
             return bodies;
@@ -143,7 +151,11 @@ public final class DeepSpaceHudBridge {
                     planet.getMethod("getSampledBiomes"),
                     planet.getMethod("getSampledFluids"),
                     planet.getMethod("getSampledBlocks"),
-                    sample.getMethod("id")
+                    sample.getMethod("id"),
+                    planet.getMethod("getSurfaceScanCompletedChunks"),
+                    planet.getMethod("getSurfaceScanTotalChunks"),
+                    planet.getMethod("getSurfaceScanStatus"),
+                    planet.getMethod("getPlanetTypeBiome")
             );
             return reflection;
         } catch (ReflectiveOperationException | RuntimeException ignored) {
@@ -159,7 +171,11 @@ public final class DeepSpaceHudBridge {
             String discoverer,
             List<String> biomes,
             List<String> fluids,
-            List<String> blocks
+            List<String> blocks,
+            int scanCompletedChunks,
+            int scanTotalChunks,
+            boolean scanComplete,
+            String planetType
     ) {
     }
 
@@ -186,7 +202,11 @@ public final class DeepSpaceHudBridge {
             Method getSampledBiomes,
             Method getSampledFluids,
             Method getSampledBlocks,
-            Method sampleId
+            Method sampleId,
+            Method getSurfaceScanCompletedChunks,
+            Method getSurfaceScanTotalChunks,
+            Method getSurfaceScanStatus,
+            Method getPlanetTypeBiome
     ) {
     }
 }

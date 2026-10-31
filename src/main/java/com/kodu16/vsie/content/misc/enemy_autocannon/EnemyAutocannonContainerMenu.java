@@ -14,6 +14,11 @@ import net.neoforged.neoforge.items.SlotItemHandler;
 public class EnemyAutocannonContainerMenu extends AbstractContainerMenu {
     private static final int AUTOCANNON_SLOT_COUNT = 1;
     private final BlockPos blockPosition;
+    // Opening payloads carry server values independently of client block-entity arrival order.
+    private final double projectileSpeed;
+    private final int projectileLifetimeTicks;
+    public double getProjectileSpeed() { return projectileSpeed; }
+    public int getProjectileLifetimeTicks() { return projectileLifetimeTicks; }
     private final double spreadAngle;
     private final int shotIntervalTicks;
     private final int burstShots;
@@ -24,9 +29,12 @@ public class EnemyAutocannonContainerMenu extends AbstractContainerMenu {
             EnemyAutocannonBlockEntity autocannon,
             double spreadAngle,
             int shotIntervalTicks,
-            int burstShots
+            int burstShots,
+            double projectileSpeed, int projectileLifetimeTicks
     ) {
         super(ModMenuTypes.ENEMY_AUTOCANNON_MENU.get(), id);
+        this.projectileSpeed = projectileSpeed;
+        this.projectileLifetimeTicks = projectileLifetimeTicks;
         this.blockPosition = autocannon.getBlockPos();
         this.spreadAngle = spreadAngle;
         this.shotIntervalTicks = shotIntervalTicks;
@@ -39,11 +47,11 @@ public class EnemyAutocannonContainerMenu extends AbstractContainerMenu {
         // Function: use vanilla slot synchronization so the CBC round retains all item components.
         for (int row = 0; row < 3; row++) {
             for (int column = 0; column < 9; column++) {
-                addSlot(new Slot(inventory, 9 + column + row * 9, 8 + column * 18, 106 + row * 18));
+                addSlot(new Slot(inventory, 9 + column + row * 9, 44 + column * 18, 150 + row * 18));
             }
         }
         for (int column = 0; column < 9; column++) {
-            addSlot(new Slot(inventory, column, 8 + column * 18, 164));
+            addSlot(new Slot(inventory, column, 44 + column * 18, 208));
         }
     }
 

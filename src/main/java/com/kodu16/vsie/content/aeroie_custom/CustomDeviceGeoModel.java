@@ -23,6 +23,8 @@ public final class CustomDeviceGeoModel<T extends net.minecraft.world.level.bloc
     public ResourceLocation getModelResource(T animatable) {
         if (animatable instanceof CustomDeviceBlockEntity customDevice) {
             CustomDeviceDefinition definition = customDevice.getDefinition();
+            // Download the blueprint's immutable package before existing OBJ/Gecko loaders resolve files.
+            com.kodu16.vsie.integration.blueprint.BlueprintAssetsClient.ensure(animatable.getBlockPos(), definition);
             if (!definition.geckoModel.isBlank()
                     && CustomDeviceGeoResources.ensureLoaded(definition.deviceType, definition.geckoModel)) {
                 return CustomDeviceGeoResources.toResourceLocation(definition.deviceType, definition.geckoModel);
@@ -33,16 +35,23 @@ public final class CustomDeviceGeoModel<T extends net.minecraft.world.level.bloc
 
     @Override
     public ResourceLocation getTextureResource(T animatable) {
+        if (animatable instanceof CustomDeviceBlockEntity device && device.getDefinition().isGeckoAsset()) {
+            CustomDeviceDefinition definition = device.getDefinition();
+            return com.kodu16.vsie.content.aeroie_custom.client.CustomDeviceAssetCache.texture(
+                    definition.deviceType, definition.geckoTexture, TEXTURE);
+        }
         return TEXTURE;
     }
+
+    // Aiming is applied temporarily in the renderer so authored animation rotations remain intact.
 
     @Override
     public ResourceLocation getAnimationResource(T animatable) {
         if (animatable instanceof CustomDeviceBlockEntity customDevice) {
             String fireAnimation = customDevice.getDefinition().fireAnimation;
             if (!fireAnimation.isBlank()) {
-                if (CustomTurretAnimationResources.ensureLoaded(fireAnimation)) {
-                    return CustomTurretAnimationResources.toResourceLocation(fireAnimation);
+                if (CustomTurretAnimationResources.ensureLoaded(customDevice.getDefinition().deviceType, fireAnimation)) {
+                    return CustomTurretAnimationResources.toResourceLocation(customDevice.getDefinition().deviceType, fireAnimation);
                 }
             }
         }

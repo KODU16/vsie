@@ -1,5 +1,6 @@
 package com.kodu16.vsie.content.controlseat.entity;
 
+import com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.entity.EntitySubLevelUtil;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -12,6 +13,7 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -39,6 +41,31 @@ public class ControlSeatMountEntity extends Entity {
 
     public BlockPos getBoundBlockPos() {
         return this.entityData.get(BOUND_BLOCK_POS);
+    }
+
+    /**
+     * Lets DeepSpace commit the VSIE seat state after rebuilding a cross-dimension passenger graph.
+     */
+    public boolean confirmExternalPassengerRestore(Entity passenger) {
+        if (this.level().isClientSide || !(passenger instanceof Player player) || player.getVehicle() != this) {
+            return false;
+        }
+        if (this.level().getBlockEntity(this.getBoundBlockPos()) instanceof ControlSeatBlockEntity controlSeat) {
+            return controlSeat.confirmExternalPassengerRestore(player, this);
+        }
+        return false;
+    }
+
+    /**
+     * Opens the VSIE restore guard before an external transfer recreates the riding link.
+     */
+    public void beginExternalPassengerRestore(Player player) {
+        if (this.level().isClientSide || player == null) {
+            return;
+        }
+        if (this.level().getBlockEntity(this.getBoundBlockPos()) instanceof ControlSeatBlockEntity controlSeat) {
+            controlSeat.beginExternalPassengerRestore(player);
+        }
     }
 
     public static Vec3 getSeatMountPosition(BlockPos pos, BlockState state) {
@@ -84,6 +111,10 @@ public class ControlSeatMountEntity extends Entity {
             if (state.isAir() || subLevel != null && subLevel.isRemoved()) {
                 this.discard();
                 return;
+            }
+            // Reconcile restored passengers after the seat block entity becomes available.
+            if (!this.getPassengers().isEmpty()) {
+                this.confirmExternalPassengerRestore(this.getPassengers().get(0));
             }
         }
 

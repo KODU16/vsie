@@ -1,0 +1,18 @@
+{
+  "name": "08 · 配置固定武器",
+  "icon": "minecraft:dispenser",
+  "category": "vsie:custom_system",
+  "sortnum": 8,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "多炮口与连接",
+      "text": "如果需要一次攻击发射多个射弹，可以按需要添加 firepoint1、firepoint2…，移动到各炮口并设置发射点间隔。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "武器配置",
+      "text": "固定武器的发射方向只跟随安装方向，不提供炮塔的独立水平旋转和俯仰机构，因此也不区分骨骼组，root 下的模型和发射点组成整件武器，其它配置方法与炮塔相同。"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "vsie:custom_turret",
+    "vsie:custom_weapon",
+    "vsie:custom_thruster",
+    "vsie:custom_decoration",
+    "vsie:world_obj"
+  ]
+}

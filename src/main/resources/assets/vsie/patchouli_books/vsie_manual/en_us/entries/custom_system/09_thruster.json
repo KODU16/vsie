@@ -1,0 +1,23 @@
+{
+  "name": "09 · Configure a Thruster",
+  "icon": "minecraft:fire_charge",
+  "category": "vsie:custom_system",
+  "sortnum": 9,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Thrust and Fuel",
+      "text": "Set thrust, fuel, and consumption in Device Properties. Fuel may use a resource ID or fluid tag as supported by the field; the default #aeroie:fuel is a tag and requires the #. Consumption per tick per percent depends on throttle, not a fixed whole-device per-second amount."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Thrust and Fuel",
+      "text": "Confirm fuel and control-seat linking before increasing maximum thrust."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Exhaust and Trail",
+      "text": "flamepoint bones mark exhaust outlets; configure flame color, radius, and segments. trailpoint bones mark trail outlets; configure trail color and radius. Position each point at an exhaust. Visual flame/trail size does not define thrust. Start with one outlet, verify its direction, then add more points and Photon effects."
+    }
+  ]
+}

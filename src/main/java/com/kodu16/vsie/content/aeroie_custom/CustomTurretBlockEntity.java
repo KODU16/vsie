@@ -45,6 +45,9 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     private static final String DEFINITION_TAG = "CustomDeviceDefinition";
     private static final String LASER_DISTANCE_PREFIX = "CustomLaserDistance";
     private static final String FIRE_ANIMATION_SEQUENCE_TAG = "CustomFireAnimationSequence";
+    private static final String ACTUAL_PITCH_TAG = "CustomActualPitchRadians";
+    private static final String ACTUAL_YAW_TAG = "CustomActualYawRadians";
+    private static final String ROTATION_TRACE_TAG = "CustomRotationTrace";
     private static final double MAX_SAMPLED_FIREPOINT_DISTANCE_SQR = 4096.0D * 4096.0D;
 
     private CustomDeviceDefinition definition = CustomDeviceDefinition.createNew("missing");
@@ -52,7 +55,6 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     private final Map<Integer, Vector3d> sampledFirepoints = new HashMap<>();
     private final Map<Integer, Vector3d> sampledFirepointDirections = new HashMap<>();
     private double[] laserDistances = new double[]{0.0D};
-    private Vec3 pendingVolleyTarget = Vec3.ZERO;
     private int pendingVolleyIndex;
     private int pendingVolleyDelay;
     private boolean heavyAutomatic;
@@ -60,6 +62,10 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     private int armedChannels;
     private int fireAnimationSequence;
     private int observedFireAnimationSequence;
+    private final CustomTurretRuntimePose.RenderAxis renderedPitch = new CustomTurretRuntimePose.RenderAxis();
+    private final CustomTurretRuntimePose.RenderAxis renderedYaw = new CustomTurretRuntimePose.RenderAxis();
+    private boolean hasSyncedRotation;
+    private long rotationTraceId, rotationTraceUntil, nextRotationTrace;
 
     public CustomTurretBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
@@ -157,7 +163,7 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     }
 
     public void setFirePoint(int index, Vector3d firepoint, Vector3d direction) {
-        if (index < 1 || index > definition.firepointCount || firepoint == null
+        if (index < 1 || index > definition.effectiveFirepointCount() || firepoint == null
                 || !Double.isFinite(firepoint.x) || !Double.isFinite(firepoint.y) || !Double.isFinite(firepoint.z)) {
             return;
         }
@@ -174,6 +180,46 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         return index >= 1 && index <= laserDistances.length ? laserDistances[index - 1] : 0.0D;
     }
 
+    /** Both native and OBJ renderers sample this one continuous pose, without advancing it per render pass. */
+    public void updateRenderedRotation(float partialTick) {
+        if (level == null) return;
+        // Prefer authoritative pose carried by normal BE updates, including Sable reconstruction and chunk reload.
+        float pitch = xRot0, yaw = yRot0;
+        if (!hasSyncedRotation) {
+            Float legacyPitch = getAnimData(XROT), legacyYaw = getAnimData(YROT);
+            if (legacyPitch != null) pitch = legacyPitch;
+            if (legacyYaw != null) yaw = legacyYaw;
+        }
+        // A monotonic render clock advances even if a storage/sublevel world exposes a stationary game time.
+        double time = System.nanoTime() / 50_000_000.0D;
+        float speed = getMaxSpinSpeed();
+        prevxrot = renderedPitch.sample(pitch, speed, time);
+        prevyrot = renderedYaw.sample(yaw, speed, time);
+        traceRotation("client-render");
+    }
+
+    @Override public void modifydefaultspin(int pitch, int yaw) {
+        super.modifydefaultspin(pitch, yaw);
+        // A user changing defaults opens a five-second diagnostic window, without routine per-turret log spam.
+        rotationTraceId = System.nanoTime(); rotationTraceUntil = rotationTraceId + 5_000_000_000L; nextRotationTrace = 0;
+        com.mojang.logging.LogUtils.getLogger().info("[AeroIE Rotation] defaults accepted pos={} definition={} degrees=[{},{}] speedDeg={}",
+                getBlockPos(), definition.id, defaultspinx, defaultspiny, definition.rotationSpeedDegreesPerTick);
+    }
+
+    private void traceRotation(String phase) {
+        if (rotationTraceUntil == 0) return;
+        long now = System.nanoTime();
+        if (now >= rotationTraceUntil) { rotationTraceUntil = 0; return; }
+        if (now < nextRotationTrace) return;
+        nextRotationTrace = now + 1_000_000_000L;
+        com.mojang.logging.LogUtils.getLogger().info(
+                "[AeroIE Rotation] phase={} pos={} defaultDeg=[{},{}] actualRad=[{},{}] renderRad=[{},{}] speedDeg={} syncedPose={}",
+                phase, getBlockPos(), defaultspinx, defaultspiny, xRot0, yRot0, prevxrot, prevyrot,
+                definition.rotationSpeedDegreesPerTick, hasSyncedRotation);
+    }
+
+    // Authoritative stepping remains in the established turret base; smoothing is visual only.
+
     @Override
     public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
     }
@@ -188,6 +234,7 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         if (level == null || level.isClientSide) {
             return;
         }
+        traceRotation("server-tick");
         tickPendingProjectileVolley();
         if (targetDistance <= 0.0D && clearLaserDistances()) {
             sendData();
@@ -233,8 +280,66 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     }
 
     @Override
-    public Vec3 getShootLocation(Vec3 target, List<Vector3d> previousVelocity, Level level, Vec3 origin) {
-        return target;
+    protected double getProjectileSpeedBlocksPerTick() {
+        // Both OBJ and Gecko ordinary/heavy turrets share the configured projectile's speed units.
+        return isEnergyTurret() ? 0 : definition.projectileSpeedBlocksPerSecond / 20.0D;
+    }
+
+    @Override
+    protected Vec3 getTurretAimOriginWorld() {
+        // A raised/off-center custom muzzle is not the block center: use the same origin for lead and launch.
+        if (!isEnergyTurret() && getLevel() != null) {
+            Vec3 muzzle = resolveFirepointWorld(currentProjectileFirepoint());
+            if (muzzle != null) return muzzle;
+        }
+        return super.getTurretAimOriginWorld();
+    }
+
+    @Override
+    protected double[] computeTargetAimAngles(Vec3 targetWorldPos) {
+        if (isEnergyTurret() || getLevel() == null) return super.computeTargetAimAngles(targetWorldPos);
+        SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(getLevel(),getBlockPos());
+        Vec3 local = ship == null ? targetWorldPos : ship.logicalPose().transformPositionInverse(targetWorldPos);
+        // Turning a long/off-center cannon moves its muzzle; solve that offset in this tick, in block-local precision.
+        return CustomTurretFirepointTransform.aimAngles(definition,currentProjectileFirepoint(),
+                new Vector3d(local.x-getBlockPos().getX(),local.y-getBlockPos().getY(),local.z-getBlockPos().getZ()),
+                getBlockState().getValue(com.kodu16.vsie.content.turret.AbstractTurretBlock.FACING).getSerializedName(),xRot0,yRot0);
+    }
+
+    private boolean isProjectileBarrelAligned() {
+        if (isEnergyTurret()) return true;
+        Vec3 barrel = getCurrentBarrelDirectionWorld();
+        Vec3 muzzle = resolveFirepointWorld(currentProjectileFirepoint());
+        // Recheck after the current tick's rotation; stale xOK/yOK flags alone cannot authorize a shell.
+        return barrel != null && muzzle != null && targetPos != null
+                && com.kodu16.vsie.content.turret.TurretAimPrediction.isAligned(
+                new Vector3d(muzzle.x,muzzle.y,muzzle.z), new Vector3d(targetPos.x,targetPos.y,targetPos.z),
+                new Vector3d(barrel.x,barrel.y,barrel.z));
+    }
+
+    private int currentProjectileFirepoint() {
+        // Pending barrels aim individually; a new volley starts with firepoint1.
+        return pendingVolleyIndex > 0 ? pendingVolleyIndex : 1;
+    }
+
+    @Override
+    protected Vec3 getEntityAimPoint(LivingEntity target) {
+        if (isEnergyTurret()) return super.getEntityAimPoint(target);
+        // A finite-speed shell aims inside the hitbox, not at feet that can be extrapolated below the ground.
+        Vec3 point = target.getBoundingBox().getCenter();
+        SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(getLevel(), target.blockPosition());
+        return ship == null ? point : ship.logicalPose().transformPosition(point);
+    }
+
+    @Override
+    protected Vector3d getEntityTargetVelocityPerTick(LivingEntity target) {
+        if (isEnergyTurret()) return super.getEntityTargetVelocityPerTick(target);
+        Vec3 movement = target.getDeltaMovement();
+        Vector3d velocity = com.kodu16.vsie.content.turret.TurretAimPrediction.entityVelocity(
+                new Vector3d(movement.x, movement.y, movement.z), target.onGround());
+        SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(getLevel(), target.blockPosition());
+        // Entity velocity is plot-local on Sable; interception is calculated entirely in world blocks/tick.
+        return ship == null ? velocity : ship.logicalPose().transformNormal(velocity).add(getShipTargetVelocityPerTick(ship));
     }
 
     @Override
@@ -318,6 +423,7 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     protected boolean canShootCurrentTarget() {
         // Function: heavy automatic fire remains gated by the control seat's armed channel selection.
         return pendingVolleyIndex == 0
+                && isProjectileBarrelAligned()
                 && (!usesHeavyControlSemantics() || !heavyAutomatic || isHeavyChannelArmed())
                 && super.canShootCurrentTarget();
     }
@@ -347,7 +453,8 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         }
         boolean fired = false;
         ensureLaserDistanceSize();
-        for (int index = 1; index <= definition.firepointCount; index++) {
+        // Zero authored points use a single emitter at the model origin.
+        for (int index = 1; index <= definition.effectiveFirepointCount(); index++) {
             Vec3 firepoint = resolveFirepointWorld(index);
             if (firepoint == null) {
                 laserDistances[index - 1] = 0.0D;
@@ -405,12 +512,11 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         if (target == null || target.equals(Vec3.ZERO)) {
             return;
         }
-        if (!launchProjectile(1, target)) {
+        if (!launchProjectile(1)) {
             return;
         }
         queueFireAnimation();
         if (definition.firepointCount > 1) {
-            pendingVolleyTarget = target;
             pendingVolleyIndex = 2;
             pendingVolleyDelay = definition.firepointIntervalTicks;
         }
@@ -423,38 +529,42 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         if (--pendingVolleyDelay > 0) {
             return;
         }
+        // A moving target may leave the barrel axis between shots in a multi-muzzle volley.
+        if (!isProjectileBarrelAligned()) return;
         if (!consumeAmmoForShot()) {
             clearPendingVolley();
             return;
         }
-        launchProjectile(pendingVolleyIndex, pendingVolleyTarget);
+        launchProjectile(pendingVolleyIndex);
         pendingVolleyIndex++;
-        if (pendingVolleyIndex > definition.firepointCount) {
+        if (pendingVolleyIndex > definition.effectiveFirepointCount()) {
             clearPendingVolley();
         } else {
             pendingVolleyDelay = definition.firepointIntervalTicks;
         }
     }
 
-    private boolean launchProjectile(int firepointIndex, Vec3 target) {
+    private boolean launchProjectile(int firepointIndex) {
         Level level = getLevel();
         Vec3 firepoint = resolveFirepointWorld(firepointIndex);
         if (level == null || level.isClientSide || firepoint == null) {
             return false;
         }
-        Vec3 direction = target.subtract(firepoint);
-        if (direction.lengthSqr() < 1.0E-8D) {
+        // Use the current server barrel pose, not a target line or delayed client direction sample.
+        Vec3 direction = getCurrentBarrelDirectionWorld();
+        if (direction == null || direction.lengthSqr() < 1.0E-8D) {
             return false;
         }
         playPointFx(firepointIndex, firepoint);
         CustomTurretProjectileEntity projectile =
                 new CustomTurretProjectileEntity(vsieEntities.CUSTOM_TURRET_PROJECTILE.get(), level);
-        projectile.configure(definition);
+        projectile.configure(definition, getBlockPos());
         projectile.setPos(firepoint);
         projectile.setLaunchSubLevel(ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos()));
         projectile.setPreciseLaunchVelocity(direction);
         projectile.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        level.addFreshEntity(projectile);
+        // Custom projectile lifetime and render configuration move into independent flight data.
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(projectile);
         return true;
     }
 
@@ -483,6 +593,23 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     private @Nullable Vec3 resolveFirepointWorld(int index) {
         Vector3d sampled = sampledFirepoints.get(index);
         Level level = getLevel();
+        if (!isEnergyTurret() && level != null) {
+            // OBJ and imported Gecko bones are serialized in the definition, so no client sample or disk IO is needed.
+            Float pitch = level.isClientSide() && !hasSyncedRotation ? getAnimData(XROT) : null;
+            Float yaw = level.isClientSide() && !hasSyncedRotation ? getAnimData(YROT) : null;
+            var point = CustomTurretFirepointTransform.blockFirepoint(definition, index,
+                    getBlockState().getValue(com.kodu16.vsie.content.turret.AbstractTurretBlock.FACING).getSerializedName(),
+                    pitch == null ? xRot0 : pitch, yaw == null ? yRot0 : yaw);
+            sampled = new Vector3d(getBlockPos().getX() + (double) point.x,
+                    getBlockPos().getY() + (double) point.y, getBlockPos().getZ() + (double) point.z);
+        }
+        // Origin fallback is server-computed, so firing does not require an observing client.
+        if (definition.usesOriginFirepoint() && index == 1) {
+            org.joml.Vector3f origin = CustomDevicePointTransform.modelOrigin(definition,
+                    getBlockState().getValue(com.kodu16.vsie.content.turret.AbstractTurretBlock.FACING).getSerializedName());
+            sampled = new Vector3d(getBlockPos().getX() + (double) origin.x,
+                    getBlockPos().getY() + (double) origin.y, getBlockPos().getZ() + (double) origin.z);
+        }
         if (sampled == null || level == null) {
             return null;
         }
@@ -492,14 +619,13 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     }
 
     private void clearPendingVolley() {
-        pendingVolleyTarget = Vec3.ZERO;
         pendingVolleyIndex = 0;
         pendingVolleyDelay = 0;
     }
 
     private void ensureLaserDistanceSize() {
-        if (laserDistances.length != definition.firepointCount) {
-            laserDistances = new double[definition.firepointCount];
+        if (laserDistances.length != definition.effectiveFirepointCount()) {
+            laserDistances = new double[definition.effectiveFirepointCount()];
         }
     }
 
@@ -528,6 +654,11 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         super.write(tag, registries, clientPacket);
         tag.putString(DEFINITION_TAG, definitionJson);
         tag.putInt(FIRE_ANIMATION_SEQUENCE_TAG, fireAnimationSequence);
+        // Actual angles are distinct from base xrot/yrot, which describe targets and may be degrees at rest.
+        tag.putFloat(ACTUAL_PITCH_TAG, xRot0);
+        tag.putFloat(ACTUAL_YAW_TAG, yRot0);
+        if (clientPacket && rotationTraceUntil != 0 && System.nanoTime() < rotationTraceUntil)
+            tag.putLong(ROTATION_TRACE_TAG, rotationTraceId);
         ensureLaserDistanceSize();
         for (int index = 0; index < laserDistances.length; index++) {
             tag.putDouble(LASER_DISTANCE_PREFIX + (index + 1), laserDistances[index]);
@@ -546,6 +677,18 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
             }
         }
         fireAnimationSequence = tag.getInt(FIRE_ANIMATION_SEQUENCE_TAG);
+        if (tag.contains(ACTUAL_PITCH_TAG) && tag.contains(ACTUAL_YAW_TAG)) {
+            float pitch = tag.getFloat(ACTUAL_PITCH_TAG), yaw = tag.getFloat(ACTUAL_YAW_TAG);
+            if (Float.isFinite(pitch) && Float.isFinite(yaw)) {
+                xRot0 = pitch; yRot0 = yaw; hasSyncedRotation = true;
+            }
+        }
+        long trace = tag.getLong(ROTATION_TRACE_TAG);
+        if (clientPacket && trace != 0 && trace != rotationTraceId) {
+            rotationTraceId = trace; rotationTraceUntil = System.nanoTime() + 5_000_000_000L; nextRotationTrace = 0;
+            com.mojang.logging.LogUtils.getLogger().info("[AeroIE Rotation] client-received pos={} actualRad=[{},{}] syncedPose={}",
+                    getBlockPos(), xRot0, yRot0, hasSyncedRotation);
+        }
         ensureLaserDistanceSize();
         for (int index = 0; index < laserDistances.length; index++) {
             String key = LASER_DISTANCE_PREFIX + (index + 1);
@@ -559,8 +702,11 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
     }
 
     private void restoreDefinition(CustomDeviceDefinition parsed) {
+        String restoredJson = parsed.toJson();
+        // Repeated block updates must not restart an in-progress visual interpolation.
+        if (!definitionJson.equals(restoredJson)) { renderedPitch.reset(); renderedYaw.reset(); }
         definition = parsed;
-        definitionJson = parsed.toJson();
+        definitionJson = restoredJson;
         sampledFirepoints.keySet().removeIf(index -> index > definition.firepointCount);
         sampledFirepointDirections.keySet().removeIf(index -> index > definition.firepointCount);
         ensureLaserDistanceSize();
@@ -586,11 +732,18 @@ public final class CustomTurretBlockEntity extends AbstractTurretBlockEntity imp
         if (observedFireAnimationSequence != fireAnimationSequence) {
             observedFireAnimationSequence = fireAnimationSequence;
             String animationName = definition.fireAnimationName.isBlank()
-                    ? CustomTurretAnimationResources.defaultAnimationName(definition.fireAnimation)
+                    ? CustomTurretAnimationResources.defaultAnimationName(definition.deviceType, definition.fireAnimation)
                     : definition.fireAnimationName;
-            state.setAnimation(RawAnimation.begin().thenPlay(animationName));
+            // Restart identical firing clips on successive volleys.
+            state.getController().forceAnimationReset();
+            // Firing is a one-shot event, regardless of loop/hold flags in the imported clip.
+            state.setAnimation(RawAnimation.begin().then(animationName,
+                    software.bernie.geckolib.animation.Animation.LoopType.PLAY_ONCE));
+            return PlayState.CONTINUE;
         }
-        return PlayState.CONTINUE;
+        // Stop evaluating time-based expressions and let GeckoLib restore the resting pose.
+        return state.getController().getCurrentRawAnimation() == null || state.getController().hasAnimationFinished()
+                ? PlayState.STOP : PlayState.CONTINUE;
     }
 
     private record BeamImpact(Vec3 position, @Nullable LivingEntity entity, @Nullable BlockPos block) {

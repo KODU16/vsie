@@ -1,5 +1,7 @@
 package com.kodu16.vsie.registries;
 
+import com.kodu16.vsie.content.controlseat.vehicle.VehicleControlSeatBlockEntity;
+
 import com.kodu16.vsie.content.controlseat.client.AbstractControlSeatGeoRenderer;
 import com.kodu16.vsie.content.aeroie_custom.CustomThrusterBlockEntity;
 import com.kodu16.vsie.content.aeroie_custom.CustomTurretBlockEntity;
@@ -77,6 +79,12 @@ public class vsieBlockEntities {
     public static void register() {} //Loads this class
     private static final List<Consumer<RegisterCapabilitiesEvent>> CAPABILITY_REGISTRATIONS = new ArrayList<>();
 
+    // Only render/save state is attached to temporary structures, with no device capabilities.
+    public static final BlockEntityEntry<com.kodu16.vsie.content.worldobj.WorldObjBlockEntity> WORLD_OBJ_BLOCK_ENTITY =
+            REGISTRATE.blockEntity("world_obj", com.kodu16.vsie.content.worldobj.WorldObjBlockEntity::new)
+                    .validBlocks(vsieBlocks.WORLD_OBJ_BLOCK)
+                    .renderer(() -> com.kodu16.vsie.content.aeroie_custom.client.WorldObjRenderer::new).register();
+
     // Function: preserve common turret inventory/binding capabilities through definition-driven block reconstruction.
     public static final BlockEntityEntry<CustomTurretBlockEntity> CUSTOM_TURRET_BLOCK_ENTITY =
             withCapability(REGISTRATE.blockEntity("custom_turret_block_entity", CustomTurretBlockEntity::new)
@@ -137,6 +145,12 @@ public class vsieBlockEntities {
                     .validBlocks(vsieBlocks.CONTROL_SEAT_BLOCK)
                     .renderer(() -> AbstractControlSeatGeoRenderer::new)
                     .register();
+    // The shared renderer selects geometry by controller capability.
+    public static final BlockEntityEntry<VehicleControlSeatBlockEntity> VEHICLE_CONTROL_SEAT_BLOCK_ENTITY =
+            REGISTRATE.blockEntity("vehicle_control_seat_block_entity", VehicleControlSeatBlockEntity::new)
+                    .validBlocks(vsieBlocks.VEHICLE_CONTROL_SEAT_BLOCK)
+                    .renderer(() -> AbstractControlSeatGeoRenderer::new)
+                    .register();
     public static final BlockEntityEntry<MediumLaserTurretBlockEntity> MEDIUM_LASER_TURRET_BLOCK_ENTITY =
             withCapability(REGISTRATE.blockEntity("medium_laser_turret_block_entity", MediumLaserTurretBlockEntity::new)
                     .validBlocks(vsieBlocks.MEDIUM_LASER_TURRET_BLOCK)
@@ -154,11 +168,10 @@ public class vsieBlockEntities {
                     Capabilities.ItemHandler.BLOCK,
                     (blockEntity, side) -> blockEntity.getItemHandler());
     public static final BlockEntityEntry<ShieldGeneratorBlockEntity> SHIELD_GENERATOR_BLOCK_ENTITY =
-            withCapability(REGISTRATE.blockEntity("shield_generator_block_entity", ShieldGeneratorBlockEntity::new)
+            // Shields are charged only by their linked control seat, not by external FE capability networks.
+            REGISTRATE.blockEntity("shield_generator_block_entity", ShieldGeneratorBlockEntity::new)
                     .validBlocks(vsieBlocks.SHIELD_GENERATOR_BLOCK)
-                    .register(),
-                    Capabilities.EnergyStorage.BLOCK,
-                    (blockEntity, side) -> blockEntity.getEnergyCapability());
+                    .register();
     public static final BlockEntityEntry<BasicVectorThrusterBlockEntity> BASIC_VECTOR_THRUSTER_BLOCK_ENTITY =
             REGISTRATE.blockEntity("basic_vector_thruster_block_entity", BasicVectorThrusterBlockEntity::new)
                     .validBlocks(vsieBlocks.BASIC_VECTOR_THRUSTER_BLOCK)
@@ -345,6 +358,12 @@ public class vsieBlockEntities {
     public static final BlockEntityEntry<EnemyCoreBlockEntity> ENEMY_CORE_BLOCK_ENTITY =
             REGISTRATE.blockEntity("enemy_core_block_entity", EnemyCoreBlockEntity::new)
                     .validBlocks(vsieBlocks.ENEMY_CORE_BLOCK)
+                    .register();
+    // The baked square nozzle only needs a renderer for its shared thruster trail.
+    public static final BlockEntityEntry<com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlockEntity> ENEMY_THRUSTER_BLOCK_ENTITY =
+            REGISTRATE.blockEntity("enemy_thruster_block_entity", com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlockEntity::new)
+                    .validBlocks(vsieBlocks.ENEMY_THRUSTER_BLOCK)
+                    .renderer(() -> com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterRenderer::new)
                     .register();
     public static final @Nullable BlockEntityEntry<EnemyCannonBlockEntity> ENEMY_CANNON_BLOCK_ENTITY =
             registerEnemyCannonBlockEntity();

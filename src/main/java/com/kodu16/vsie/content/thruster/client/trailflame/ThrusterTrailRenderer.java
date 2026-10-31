@@ -35,14 +35,26 @@ public final class ThrusterTrailRenderer {
     }
 
     public static void render(PoseStack poseStack, AbstractThrusterBlockEntity thruster, MultiBufferSource bufferSource) {
+        render(poseStack, thruster, bufferSource, SEGMENTS, trailRadius(thruster), TRAIL_R, TRAIL_G, TRAIL_B, Double.POSITIVE_INFINITY);
+    }
+
+    // Enemy propulsion shares history, interpolation and buffering, changing only its section, color and length cap.
+    public static void render(PoseStack poseStack, AbstractThrusterBlockEntity thruster, MultiBufferSource bufferSource,
+                              int sides, float radius, float red, float green, float blue, double maxLength) {
+        // Copied neighbor previews must not advance the real ship's position-keyed trail history.
+        if (com.kodu16.vsie.content.worldobj.WorldObjPreviewScope.active()) return;
         List<Vec3> worldPoints = thruster.getTrailVerticesSnapshot();
         if (!thruster.shouldRenderTrail() || worldPoints.isEmpty()) {
             return;
         }
         float alpha = thruster.getTrailAlpha();
 
-        List<Vec3> trailPath = buildTrailPath(worldPoints, thruster.getTrailWorldOffset());
+        List<Vec3> trailPath = buildTrailPath(
+                worldPoints, thruster.getTrailRenderWorldPosition(), thruster.getTrailWorldOffset()
+        );
         List<Vec3> smoothedWorldPoints = smoothTrail(trailPath);
+        if (Double.isFinite(maxLength)) smoothedWorldPoints = TrailLengthLimit.clipFromEnd(
+                smoothedWorldPoints, maxLength, Vec3::distanceTo, Vec3::lerp);
         if (smoothedWorldPoints.size() < 2) {
             return;
         }
@@ -53,20 +65,25 @@ public final class ThrusterTrailRenderer {
         Matrix4f inversePose = new Matrix4f(pose).invert();
         Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         List<Vector3f> localPoints = toLocalPoints(smoothedWorldPoints, inversePose, camera);
-        renderTube(bufferSource.getBuffer(TRAIL_RENDER_TYPE), pose, normal, localPoints, trailRadius(thruster), alpha, trailPath.size());
+        renderTube(bufferSource.getBuffer(TRAIL_RENDER_TYPE), pose, normal, localPoints, radius, alpha,
+                trailPath.size(), sides, red, green, blue);
     }
 
-    private static List<Vec3> buildTrailPath(List<Vec3> worldPoints, Vec3 trailOffset) {
+    private static List<Vec3> buildTrailPath(List<Vec3> worldPoints, Vec3 renderHead, Vec3 trailOffset) {
         List<Vec3> path = new ArrayList<>(worldPoints);
-        if (path.isEmpty() || trailOffset.lengthSqr() <= 1.0E-6D) {
+        if (path.isEmpty()) {
             return path;
         }
 
-        Vec3 latestWorldPoint = path.get(path.size() - 1);
+        // Function: replace the next-tick logical sample with the engine's current interpolated render position.
+        path.set(path.size() - 1, renderHead);
+        if (trailOffset.lengthSqr() <= 1.0E-6D) {
+            return path;
+        }
         // Function: generated head points follow the live nozzle direction while older points stay at recorded world vertices.
         for (int i = 1; i <= DIRECTION_GUIDE_POINTS; i++) {
             double step = i / (double) DIRECTION_GUIDE_POINTS;
-            path.add(latestWorldPoint.add(trailOffset.scale(step)));
+            path.add(renderHead.add(trailOffset.scale(step)));
         }
         return path;
     }
@@ -92,17 +109,9 @@ public final class ThrusterTrailRenderer {
     }
 
     private static Vec3 catmullRom(Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, float t) {
-        double t2 = t * t;
-        double t3 = t2 * t;
-        double x = 0.5D * ((2.0D * p1.x) + (-p0.x + p2.x) * t
-                + (2.0D * p0.x - 5.0D * p1.x + 4.0D * p2.x - p3.x) * t2
-                + (-p0.x + 3.0D * p1.x - 3.0D * p2.x + p3.x) * t3);
-        double y = 0.5D * ((2.0D * p1.y) + (-p0.y + p2.y) * t
-                + (2.0D * p0.y - 5.0D * p1.y + 4.0D * p2.y - p3.y) * t2
-                + (-p0.y + 3.0D * p1.y - 3.0D * p2.y + p3.y) * t3);
-        double z = 0.5D * ((2.0D * p1.z) + (-p0.z + p2.z) * t
-                + (2.0D * p0.z - 5.0D * p1.z + 4.0D * p2.z - p3.z) * t2
-                + (-p0.z + 3.0D * p1.z - 3.0D * p2.z + p3.z) * t3);
+        double x = TrailInterpolation.catmullRomClamped(p0.x, p1.x, p2.x, p3.x, t);
+        double y = TrailInterpolation.catmullRomClamped(p0.y, p1.y, p2.y, p3.y, t);
+        double z = TrailInterpolation.catmullRomClamped(p0.z, p1.z, p2.z, p3.z, t);
         return new Vec3(x, y, z);
     }
 
@@ -122,7 +131,8 @@ public final class ThrusterTrailRenderer {
     }
 
     private static void renderTube(VertexConsumer vc, Matrix4f pose, Matrix3f normal, List<Vector3f> points,
-                                   float radius, float alpha, int sourcePointCount) {
+                                   float radius, float alpha, int sourcePointCount,
+                                   int sides, float red, float green, float blue) {
         int lastIndex = points.size() - 1;
         for (int i = 0; i < lastIndex; i++) {
             Vector3f current = points.get(i);
@@ -135,22 +145,26 @@ public final class ThrusterTrailRenderer {
             Vector3f reference = Math.abs(axis.y()) < 0.95F ? new Vector3f(0.0F, 1.0F, 0.0F) : new Vector3f(1.0F, 0.0F, 0.0F);
             Vector3f right = new Vector3f(axis).cross(reference).normalize();
             Vector3f up = new Vector3f(right).cross(axis).normalize();
-            float startRadius = radiusAt(i / (float) lastIndex, radius, sourcePointCount);
-            float endRadius = radiusAt((i + 1) / (float) lastIndex, radius, sourcePointCount);
+            // A square exhaust retains the nozzle's exact side length; brightness alone fades at its ends.
+            float startRadius = sides == 4 ? radius : radiusAt(i / (float) lastIndex, radius, sourcePointCount);
+            float endRadius = sides == 4 ? radius : radiusAt((i + 1) / (float) lastIndex, radius, sourcePointCount);
             float startAlpha = alphaAt(i / (float) lastIndex, alpha, sourcePointCount);
             float endAlpha = alphaAt((i + 1) / (float) lastIndex, alpha, sourcePointCount);
 
-            for (int seg = 0; seg < SEGMENTS; seg++) {
-                float angle1 = seg / (float) SEGMENTS * M_2PI;
-                float angle2 = (seg + 1) / (float) SEGMENTS * M_2PI;
-                Vector3f a = ringPoint(current, right, up, startRadius, angle1);
-                Vector3f b = ringPoint(current, right, up, startRadius, angle2);
-                Vector3f c = ringPoint(next, right, up, endRadius, angle2);
-                Vector3f d = ringPoint(next, right, up, endRadius, angle1);
-                vertex(vc, pose, normal, a, startAlpha);
-                vertex(vc, pose, normal, b, startAlpha);
-                vertex(vc, pose, normal, c, endAlpha);
-                vertex(vc, pose, normal, d, endAlpha);
+            for (int seg = 0; seg < sides; seg++) {
+                float angleOffset = sides == 4 ? M_2PI / 8 : 0;
+                float cornerRadius = sides == 4 ? (float) Math.sqrt(2) : 1;
+                float angle1 = seg / (float) sides * M_2PI + angleOffset;
+                float angle2 = (seg + 1) / (float) sides * M_2PI + angleOffset;
+                float r1 = startRadius * cornerRadius, r2 = endRadius * cornerRadius;
+                Vector3f a = ringPoint(current, right, up, r1, angle1);
+                Vector3f b = ringPoint(current, right, up, r1, angle2);
+                Vector3f c = ringPoint(next, right, up, r2, angle2);
+                Vector3f d = ringPoint(next, right, up, r2, angle1);
+                vertex(vc, pose, normal, a, startAlpha, red, green, blue);
+                vertex(vc, pose, normal, b, startAlpha, red, green, blue);
+                vertex(vc, pose, normal, c, endAlpha, red, green, blue);
+                vertex(vc, pose, normal, d, endAlpha, red, green, blue);
             }
         }
     }
@@ -197,9 +211,10 @@ public final class ThrusterTrailRenderer {
         };
     }
 
-    private static void vertex(VertexConsumer vc, Matrix4f pose, Matrix3f normal, Vector3f point, float alpha) {
+    private static void vertex(VertexConsumer vc, Matrix4f pose, Matrix3f normal, Vector3f point, float alpha,
+                               float red, float green, float blue) {
         vc.addVertex(pose, point.x(), point.y(), point.z())
-                .setColor(TRAIL_R, TRAIL_G, TRAIL_B, alpha)
+                .setColor(red, green, blue, alpha)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(FULL_BRIGHT)
                 .setNormal(0f, 1f, 0f);

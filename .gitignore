@@ -17,3 +17,16 @@ classes/
 .vscode
 .settings
 *.launch
+
+# Local runtimes, generated caches and installed tooling are not project sources.
+/Python/
+/logs/
+/run-server/
+/run-data/
+/deploy-backups/
+/AeroIE_server_cache/
+/AeroIE_custom/
+/AeroIE/
+__pycache__/
+*.py[cod]
+*.log

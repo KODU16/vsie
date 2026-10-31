@@ -1,6 +1,10 @@
 package com.kodu16.vsie.content.storage.fueltank;
 
 import com.kodu16.vsie.foundation.RelativeBlockPosNbt;
+import com.kodu16.vsie.foundation.ServerShipUtils;
+import com.kodu16.vsie.registries.vsieFluids;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.Level;
 
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
@@ -31,22 +35,21 @@ public abstract class AbstractFuelTankBlockEntity extends SmartBlockEntity imple
 
     @Override
     public void addBehaviours(List<BlockEntityBehaviour> list) {
-        // 濡傛灉鍚庣画瑕佸姞 Create 鐨勬祦浣撴帴鍙ｇ瓑琛屼负锛屽彲浠ュ湪杩欓噷娣诲姞
+
     }
 
-    // 瀹归噺寤鸿浣跨敤 getCapacity() 鏉ヨ缃紝鑰屼笉鏄啓姝?
 
     public abstract int getCapacity();
 
     private final FluidTank fluidTank = new FluidTank(getCapacity()) {
         @Override
         protected void onContentsChanged() {
-            setChanged();           // 閲嶈锛氬唴瀹瑰彉鏇存椂鏍囪鑴忔暟鎹?
+            setChanged();
         }
 
         @Override
         public boolean isFluidValid(FluidStack stack) {
-            return true;            // 鍙寜闇€鏀逛负鍙帴鍙楃壒瀹氭祦浣?
+            return true;
         }
     };
 
@@ -55,8 +58,25 @@ public abstract class AbstractFuelTankBlockEntity extends SmartBlockEntity imple
 
     public abstract String getFuelTanktype();
 
+    @Override
     public void tick() {
-        // 濡傛灉鏈夋瘡 tick 閫昏緫鍙互鍐欏湪杩欓噷
+        super.tick();
+        if (level == null || level.isClientSide || !level.dimension().equals(Level.OVERWORLD)) return;
+        FluidStack content = fluidTank.getFluid();
+        // Other contents skip both sublevel lookup and conversion allocations.
+        if (content.isEmpty() || !vsieFluids.ICE_CREAM_BASE.is(content.getFluid())) return;
+        var ship = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+        double altitude = ship == null ? getBlockPos().getY()
+                : ship.logicalPose().transformPosition(Vec3.atLowerCornerOf(getBlockPos())).y;
+        // Read the actual Overworld build ceiling so datapack height changes remain supported.
+        if (altitude <= level.getMaxBuildHeight() + 50.0D) return;
+        // Replace the entire contents in one operation, keeping exactly the same amount.
+        net.minecraft.world.level.material.Fluid frozen = vsieFluids.ICE_CREAM.getSource();
+        // Preserve ingredient identity and other native fluid components during freezing.
+        FluidStack converted = new FluidStack(frozen, content.getAmount());
+        converted.applyComponents(content.getComponentsPatch());
+        fluidTank.setFluid(converted);
+        sendData();
     }
 
     public void setLinkedcontrolseatpos(BlockPos pos) {
@@ -68,14 +88,11 @@ public abstract class AbstractFuelTankBlockEntity extends SmartBlockEntity imple
         return fluidTank;
     }
 
-    // 鍔熻兘锛氭彁渚涚粰 NeoForge 1.21.1 capability 娉ㄥ唽鍣ㄧ殑娴佷綋澶勭悊鍣ㄥ疄渚嬨€?
+
     public IFluidHandler getFluidHandler() {
         return fluidTank;
     }
 
-    // 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
-    //             鏈€鍏抽敭鐨?NBT 璇诲啓閮ㄥ垎
-    // 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 
     private HolderLookup.Provider currentNbtRegistries() {
         return nbtRegistries != null ? nbtRegistries : this.level.registryAccess();
@@ -114,9 +131,6 @@ public abstract class AbstractFuelTankBlockEntity extends SmartBlockEntity imple
         linkedcontrolseatpos = RelativeBlockPosNbt.read(tag, "controlpos", getBlockPos(), false);
     }
 
-    // 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
-    //          鍚屾鐩稿叧鏂规硶锛堥€氬父淇濇寔杩欐牱鍗冲彲锛?
-    // 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
@@ -136,7 +150,7 @@ public abstract class AbstractFuelTankBlockEntity extends SmartBlockEntity imple
         withNbtRegistries(registries, () -> read(tag, registries, true));
     }
 
-    // GeckoLib 鐩稿叧
+
     @Override
     public AnimatableInstanceCache getAnimatableInstanceCache() {
         return cache;
@@ -144,6 +158,6 @@ public abstract class AbstractFuelTankBlockEntity extends SmartBlockEntity imple
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-        // 濡傛灉鏈夊姩鐢?controller 鍦ㄦ娉ㄥ唽
+
     }
 }

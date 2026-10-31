@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "vsie:block/aeroie_custom_crafting_bench"
+    },
+    "facing=east": {
+      "model": "vsie:block/aeroie_custom_crafting_bench",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "vsie:block/aeroie_custom_crafting_bench",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "vsie:block/aeroie_custom_crafting_bench",
+      "y": 270
+    }
+  }
+}

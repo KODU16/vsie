@@ -1,6 +1,9 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
 import org.joml.Matrix4f;
+import org.joml.Matrix4d;
+import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.joml.Vector3f;
 
 /** Resolves authored firepoint pivots through the fixed custom-turret skeleton. */
@@ -22,6 +25,35 @@ public final class CustomTurretFirepointTransform {
         return new float[]{point.x, point.y, point.z};
     }
 
+    /** Authoritative attachment position in the placed block, never a delayed client render sample. */
+    public static Vector3f blockFirepoint(CustomDeviceDefinition definition, int index, String facing,
+                                          float pitch, float yaw) {
+        if (definition.usesOriginFirepoint()) return CustomDevicePointTransform.modelOrigin(definition, facing);
+        float[] point = localFirepoint(definition, index, pitch, yaw);
+        return CustomDevicePointTransform.mountPose(definition, facing).transformPosition(new Vector3f(point));
+    }
+
+    /** Solve against the muzzle at the requested pose, rather than waiting several ticks for its offset to settle. */
+    public static double[] aimAngles(CustomDeviceDefinition definition, Vector3dc targetInBlock, String facing,
+                                      float currentPitch, float currentYaw) {
+        return aimAngles(definition,1,targetInBlock,facing,currentPitch,currentYaw);
+    }
+
+    /** Each barrel in a delayed volley has its own offset and must be aligned before it fires. */
+    public static double[] aimAngles(CustomDeviceDefinition definition, int firepointIndex, Vector3dc targetInBlock, String facing,
+                                      float currentPitch, float currentYaw) {
+        Matrix4d inverseMount = new Matrix4d(CustomDevicePointTransform.mountPose(definition, facing)).invert();
+        double pitch = currentPitch, yaw = currentYaw;
+        for (int iteration = 0; iteration < 8; iteration++) {
+            Vector3f muzzle = blockFirepoint(definition,firepointIndex,facing,(float)pitch,(float)yaw);
+            Vector3d direction = inverseMount.transformDirection(new Vector3d(targetInBlock).sub(muzzle.x,muzzle.y,muzzle.z));
+            if (!direction.isFinite() || direction.lengthSquared() < 1E-12) return null;
+            pitch = Math.atan2(direction.y,Math.hypot(direction.x,direction.z));
+            yaw = -Math.atan2(direction.x,-direction.z);
+        }
+        return new double[]{pitch,yaw};
+    }
+
     private static Matrix4f parentTransform(CustomDeviceDefinition definition, CustomDeviceDefinition.Bone bone,
                                             float pitchRadians, float yawRadians) {
         Matrix4f transform = new Matrix4f();
@@ -35,11 +67,18 @@ public final class CustomTurretFirepointTransform {
         transform.set(parentTransform(definition, parent, pitchRadians, yawRadians));
         transform.translate(parent.position[0], parent.position[1], parent.position[2]);
         transform.translate(parent.pivot[0], parent.pivot[1], parent.pivot[2]);
-        transform.rotateZ((float) Math.toRadians(parent.rotation[2]));
-        transform.rotateY((float) Math.toRadians(parent.rotation[1]));
-        transform.rotateX((float) Math.toRadians(parent.rotation[0]));
-        transform.rotateY(CustomTurretRuntimePose.yawRadians(parent.id, yawRadians));
-        transform.rotateX(CustomTurretRuntimePose.pitchRadians(parent.id, pitchRadians));
+        if (definition.isGeckoAsset()) {
+            // Gecko adds runtime angles to the authored Euler angles; OBJ composes its +Z-forward adapter.
+            transform.rotateZ((float) Math.toRadians(parent.rotation[2]))
+                    .rotateY((float) Math.toRadians(parent.rotation[1]) + ("turret".equals(parent.id) ? yawRadians : 0))
+                    .rotateX((float) Math.toRadians(parent.rotation[0]) + ("cannon".equals(parent.id) ? pitchRadians : 0));
+        } else {
+            transform.rotateZ((float) Math.toRadians(parent.rotation[2]));
+            transform.rotateY((float) Math.toRadians(parent.rotation[1]));
+            transform.rotateX((float) Math.toRadians(parent.rotation[0]));
+            transform.rotateY(CustomTurretRuntimePose.yawRadians(parent.id, yawRadians));
+            transform.rotateX(CustomTurretRuntimePose.pitchRadians(parent.id, pitchRadians));
+        }
         transform.scale(parent.scale[0], parent.scale[1], parent.scale[2]);
         transform.translate(-parent.pivot[0], -parent.pivot[1], -parent.pivot[2]);
         return transform;

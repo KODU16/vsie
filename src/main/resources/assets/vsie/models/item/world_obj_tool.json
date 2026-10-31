@@ -1,0 +1,14 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "vsie:item/world_obj_tool"
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "vsie:symmetry": 1
+      },
+      "model": "vsie:item/world_obj_tool_symmetry"
+    }
+  ]
+}

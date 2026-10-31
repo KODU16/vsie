@@ -20,21 +20,12 @@ final class ControlSeatPacketResolver {
             return null;
         }
 
-        if (mount.level() instanceof ServerLevel mountLevel) {
-            ControlSeatBlockEntity controlSeat = findControlSeat(mountLevel, pos);
-            if (controlSeat != null) {
-                return controlSeat;
-            }
+        // Plot coordinates repeat across galaxies; only the ridden mount's own world may receive input.
+        if (mount.level() != sender.serverLevel()) {
+            return null;
         }
-
-        // Function: after confirming the currently ridden mount, tolerate the warp tick where mount and block level disagree.
-        for (ServerLevel level : sender.server.getAllLevels()) {
-            ControlSeatBlockEntity controlSeat = findControlSeat(level, pos);
-            if (controlSeat != null) {
-                return controlSeat;
-            }
-        }
-        return null;
+        ControlSeatBlockEntity controlSeat = findControlSeat(sender.serverLevel(), pos);
+        return controlSeat != null && controlSeat.ownsSeatMount(mount) ? controlSeat : null;
     }
 
     private static ControlSeatBlockEntity findControlSeat(ServerLevel level, BlockPos pos) {

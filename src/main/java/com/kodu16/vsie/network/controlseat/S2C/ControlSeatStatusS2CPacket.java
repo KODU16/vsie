@@ -22,6 +22,7 @@ public class ControlSeatStatusS2CPacket implements CustomPacketPayload {
 
     private final BlockPos pos;
     private final UUID seatEntityId;
+    public int couplingModes;
     public int energyavalible;
     public int energytotal;
     public int fuelavalible;
@@ -54,9 +55,10 @@ public class ControlSeatStatusS2CPacket implements CustomPacketPayload {
                                       boolean antigravityon, boolean autoLevelOn,
                                       boolean warpPreparing, boolean pendingWarpTeleport, String warpTargetName,
                                       double warpAlignmentControlX, double warpAlignmentControlY,
-                                      List<ActiveWeaponHudInfo> activeWeaponHudInfos) {
+                                      List<ActiveWeaponHudInfo> activeWeaponHudInfos, int couplingModes) {
         this.pos = pos;
         this.seatEntityId = seatEntityId;
+        this.couplingModes = couplingModes & 7;
         this.energyavalible = energyavalible;
         this.energytotal = energytotal;
         this.fuelavalible = fuelavalible;
@@ -84,6 +86,8 @@ public class ControlSeatStatusS2CPacket implements CustomPacketPayload {
     public void write(FriendlyByteBuf buf) {
         buf.writeBlockPos(pos);
         buf.writeUUID(seatEntityId);
+        // One compact authoritative mode mask keeps HUD state identical to saved seat state.
+        buf.writeVarInt(couplingModes);
         buf.writeInt(energyavalible);
         buf.writeInt(energytotal);
         buf.writeInt(fuelavalible);
@@ -118,6 +122,7 @@ public class ControlSeatStatusS2CPacket implements CustomPacketPayload {
     public static ControlSeatStatusS2CPacket decode(FriendlyByteBuf buf) {
         BlockPos pos = buf.readBlockPos();
         UUID seatEntityId = buf.readUUID();
+        int couplingModes = buf.readVarInt();
         int energyavalible = buf.readInt();
         int energytotal = buf.readInt();
         int fuelavalible = buf.readInt();
@@ -149,7 +154,7 @@ public class ControlSeatStatusS2CPacket implements CustomPacketPayload {
             boolean fireReady = buf.readBoolean();
             activeWeaponHudInfos.add(new ActiveWeaponHudInfo(displayName, currentTick, maxCooldown, remainingCooldown, fireReady));
         }
-        return new ControlSeatStatusS2CPacket(pos, seatEntityId, energyavalible, energytotal, fuelavalible, fueltotal, e710avalible, warpE710CostMb, warpE710Insufficient, shieldon, shieldavalible, shieldtotal, shieldOverloaded, forceassiston, torqueassiston, forceAssistSuppressedByAccelerator, antigravityon, autoLevelOn, warpPreparing, pendingWarpTeleport, warpTargetName, warpAlignmentControlX, warpAlignmentControlY, activeWeaponHudInfos);
+        return new ControlSeatStatusS2CPacket(pos, seatEntityId, energyavalible, energytotal, fuelavalible, fueltotal, e710avalible, warpE710CostMb, warpE710Insufficient, shieldon, shieldavalible, shieldtotal, shieldOverloaded, forceassiston, torqueassiston, forceAssistSuppressedByAccelerator, antigravityon, autoLevelOn, warpPreparing, pendingWarpTeleport, warpTargetName, warpAlignmentControlX, warpAlignmentControlY, activeWeaponHudInfos,couplingModes);
     }
 
     public static void handle(ControlSeatStatusS2CPacket pkt, IPayloadContext context) {
@@ -182,6 +187,7 @@ public class ControlSeatStatusS2CPacket implements CustomPacketPayload {
                 clientData.isShieldOverloaded = pkt.shieldOverloaded;
 
                 clientData.isforceassiston = pkt.forceassiston;
+                clientData.couplingModes = pkt.couplingModes;
                 clientData.istorqueassiston = pkt.torqueassiston;
                 clientData.isForceAssistSuppressedByAccelerator = pkt.forceAssistSuppressedByAccelerator;
                 clientData.isantigravityon = pkt.antigravityon;

@@ -1,0 +1,23 @@
+{
+  "name": "14 · Package and Share",
+  "icon": "minecraft:bundle",
+  "category": "vsie:custom_system",
+  "sortnum": 14,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Export a selection",
+      "text": "Open Library in the editor or run /aeroie library. Only saved, loadable custom objects appear: turrets, weapons, thrusters and decorations. Select multiple objects and an archive name. Their referenced models, materials, textures, animations, projectile models, Photon effects and dependencies are collected automatically."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Export a selection",
+      "text": "Loose OBJ files, effects and animations are not separate choices. ZIP files are saved in the game’s AeroIE folder."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Use across worlds",
+      "text": "Copy the ZIP into another instance’s AeroIE folder without extracting. Start the game or use Scan / load. Model, texture, material, projectile and FX references travel together. Imported resources are available to every world. Multiplayer clients and servers need the same ZIP."
+    }
+  ]
+}

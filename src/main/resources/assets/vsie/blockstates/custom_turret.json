@@ -1,7 +1,7 @@
 {
   "variants": {
     "": {
-      "model": "vsie:block/gecko_block"
+      "model": "vsie:block/custom_device_anchor"
     }
   }
 }

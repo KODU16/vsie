@@ -4,6 +4,30 @@
       "type": "directory",
       "source": "icon",
       "prefix": "icon/"
+    },
+    {
+      "type": "single",
+      "resource": "vsie:fluid/e710_still"
+    },
+    {
+      "type": "single",
+      "resource": "vsie:fluid/e710_flow"
+    },
+    {
+      "type": "single",
+      "resource": "vsie:fluid/ice_cream_base_still"
+    },
+    {
+      "type": "single",
+      "resource": "vsie:fluid/ice_cream_base_flow"
+    },
+    {
+      "type": "single",
+      "resource": "vsie:fluid/ice_cream_still"
+    },
+    {
+      "type": "single",
+      "resource": "vsie:fluid/ice_cream_flow"
     }
   ]
 }

@@ -64,7 +64,8 @@ public class HeavyLaserTurretFirePointLayer extends GeoRenderLayer<HeavyLaserTur
         poseStack.last().pose().transform(pivot);
         poseStack.popPose();
         // Function: heavy laser muzzle is intentionally raised one block above the locater sample.
-        return new Vector3d(blockPos.getX() + pivot.x(), blockPos.getY() + pivot.y() + 1.0D, blockPos.getZ() + pivot.z());
+        return com.kodu16.vsie.content.turret.TurretPointCoordinates.fromLocal(
+                blockPos.getX(), blockPos.getY(), blockPos.getZ(), pivot.x(), pivot.y(), pivot.z()).add(0, 1, 0);
     }
 
     private static boolean isFinite(Vector3d value) {

@@ -211,7 +211,8 @@ public class VerticleLaunchingSlotCoreBlockEntity extends AbstractWeaponBlockEnt
             missile.setPos(getLaunchWorldPosition(level, slotPos).add(launchDirection.scale(4.0D)));
             // Function: spawn missiles clear of the slot collider so straight-launch movement does not instantly impact itself.
             missile.setInitialDirection(launchDirection);
-            if (level.addFreshEntity(missile) && consumeMissileAmmo()) {
+            // Register plain flight data; no native projectile enters chunk entity storage.
+            if (com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(missile) && consumeMissileAmmo()) {
                 slot.markLaunched();
                 return LaunchAttemptResult.LAUNCHED;
             }

@@ -86,6 +86,9 @@ public class EnemyCannonBlock extends HorizontalDirectionalBlock implements Enti
                 buffer.writeBlockPos(pos);
                 buffer.writeVarInt(cannon.getChargeCount());
                 buffer.writeVarInt(cannon.getCooldownTicks());
+                // Include per-weapon ballistics in the opening snapshot.
+                buffer.writeDouble(cannon.getProjectileSpeed());
+                buffer.writeVarInt(cannon.getProjectileLifetimeTicks());
             });
         }
         return InteractionResult.sidedSuccess(level.isClientSide);

@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
+    "vsie:aeroie_custom_crafting_bench",
     "vsie:ammo_box",
     "vsie:arc_emitter",
     "vsie:basic_ciws",
@@ -10,6 +11,7 @@
     "vsie:basic_vector_thruster",
     "vsie:cenix_plasma_cannon",
     "vsie:control_seat",
+    "vsie:vehicle_control_seat",
     "vsie:electro_magnet_rail",
     "vsie:electro_magnet_rail_accelerator",
     "vsie:electro_magnet_rail_cannon",

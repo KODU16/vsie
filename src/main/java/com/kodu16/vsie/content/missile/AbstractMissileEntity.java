@@ -2,9 +2,14 @@ package com.kodu16.vsie.content.missile;
 
 import com.kodu16.vsie.content.missile.client.MissileSoundManager;
 import com.kodu16.vsie.foundation.ServerShipUtils;
-import com.kodu16.vsie.foundation.projectile.ForwardChunkLoadController;
+import com.kodu16.vsie.foundation.projectile.ProjectileFlightManager;
+import com.kodu16.vsie.foundation.projectile.TerrainCollisionCache;
+import com.kodu16.vsie.foundation.projectile.ProjectileWorldQueryGuard;
+import com.kodu16.vsie.foundation.projectile.CachedFlightProjectile;
+import net.minecraft.world.phys.HitResult;
 import com.kodu16.vsie.registries.vsieSounds;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
+import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
 import com.lowdragmc.photon.client.fx.FXHelper;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -35,7 +40,7 @@ import software.bernie.geckolib.constant.dataticket.SerializableDataTicket;
 
 import java.util.UUID;
 
-public abstract class AbstractMissileEntity extends AbstractHurtingProjectile implements GeoEntity {
+public abstract class AbstractMissileEntity extends AbstractHurtingProjectile implements GeoEntity, CachedFlightProjectile {
     private static final EntityDataAccessor<Float> DATA_SPEED = SynchedEntityData.defineId(AbstractMissileEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> DATA_AGE = SynchedEntityData.defineId(AbstractMissileEntity.class, EntityDataSerializers.INT);
     private static final float DEFAULT_SPEED = 5.5F;
@@ -58,7 +63,6 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
     private boolean switchTrackFxStarted = false;
     private boolean trailFxStarted = false;
     private boolean launchSoundPlayed = false;
-    private final ForwardChunkLoadController forwardChunkLoader = new ForwardChunkLoadController();
 
     public float xRot0 = 0f;
     public float yRot0 = 0f;
@@ -95,7 +99,6 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
         this.currentDirection = direction.normalize();
         this.setSpeed(DEFAULT_SPEED_ONSTART);
         this.setDeltaMovement(this.currentDirection.scale(getSpeed()));
-        updateForwardChunkLoading();
         updateRotationFromMovement(this.getDeltaMovement());
     }
 
@@ -103,6 +106,58 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
 
     public void setMaxTurnRate(float radiansPerTick) {
         this.maxTurnRatePerTick = radiansPerTick;
+    }
+
+    @Override public com.kodu16.vsie.foundation.projectile.ManagedProjectile managedFlight() {
+        // Guidance carries UUIDs and vectors, not a missile or a strong target-ship reference.
+        var state = new com.kodu16.vsie.foundation.projectile.ManagedProjectile(getUUID(), (ServerLevel)level(), getType(),
+                com.kodu16.vsie.foundation.projectile.ManagedProjectile.Kind.MISSILE, position(), getDeltaMovement(),
+                entityData.get(DATA_AGE), MAX_LIFETIME_TICKS, managedData());
+        state.launchShip = launchSubLevelId;
+        state.targetShip = target == null ? null : target.getUniqueId();
+        state.owner = getOwner() == null ? null : getOwner().getUUID();
+        state.turnRate = maxTurnRatePerTick; state.radius = Math.max(.3,getBbWidth()*.5); state.eyeHeight = getEyeHeight();
+        state.fxStart = GUIDANCE_DELAY_TICKS; state.fxEnd = MAX_LIFETIME_TICKS;
+        state.effects = java.util.List.of(new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(MISSILE_SWITCH_TRACK_FX),
+                new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(MISSILE_TRAIL_FX));
+        playLaunchSoundOnce();
+        return state;
+    }
+
+    @Override public CompoundTag managedData() {
+        CompoundTag data = new CompoundTag(); addAdditionalSaveData(data); return data;
+    }
+    @Override public void restoreManaged(CompoundTag data, int age) {
+        readAdditionalSaveData(data); tickCount = age; entityData.set(DATA_AGE,age);
+    }
+    @Override public void managedLaunchShip(UUID ship) { launchSubLevelId = ship; }
+    @Override public void managedHit(HitResult hit) { onHit(hit); }
+    @Override public void managedExpire() { detonateAt(position()); }
+
+    /** Returns an optional proximity-fuse point; all guidance otherwise updates plain flight data. */
+    public static Vec3 guideManaged(com.kodu16.vsie.foundation.projectile.ManagedProjectile state) {
+        Vec3 direction = state.velocity.lengthSqr() < 1E-10 ? null : state.velocity.normalize();
+        if (state.lifetime.age() < GUIDANCE_DELAY_TICKS) {
+            if (direction != null) state.velocity = direction.scale(DEFAULT_SPEED_ONSTART);
+            return null;
+        }
+        Vec3 targetPoint = null;
+        var container = dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(state.level);
+        // UUID lookup stays constant-time; migrating ownership must not add a per-missile fleet scan.
+        if (state.targetShip != null && container != null
+                && container.getSubLevel(state.targetShip) instanceof ServerSubLevel ship && !ship.isRemoved()) {
+            targetPoint = ServerShipUtils.getCenterOfMassWorld(ship);
+            if (targetPoint == null) targetPoint = ServerShipUtils.getStructureCenterWorld(ship);
+        }
+        if (targetPoint != null) {
+            double fuse = Math.max(TARGET_PROXIMITY_FUSE_RADIUS,state.velocity.length());
+            if (state.position.distanceToSqr(targetPoint) <= fuse*fuse) return targetPoint;
+            Vec3 ideal = targetPoint.subtract(state.position);
+            if (ideal.lengthSqr() > 1E-10) direction = direction == null ? ideal.normalize()
+                    : limitTurnRate(direction,ideal.normalize(),(float)state.turnRate);
+        }
+        if (direction != null) state.velocity = direction.scale(DEFAULT_SPEED);
+        return null;
     }
 
     public float getSpeed() {
@@ -115,6 +170,13 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
 
     @Override
     public void tick() {
+        // Impact and proximity-fuse explosions must not load surrounding terrain implicitly.
+        try (var ignored = ProjectileWorldQueryGuard.enter(this.level())) {
+            tickProjectile();
+        }
+    }
+
+    private void tickProjectile() {
         if (!this.level().isClientSide) {
             playLaunchSoundOnce();
             int age = this.entityData.get(DATA_AGE) + 1;
@@ -137,22 +199,33 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
             handleClientGuidanceFx();
             handleClientLoopSound();
         }
-        updateForwardChunkLoading();
         updateRotationFromMovement(this.getDeltaMovement());
-        // AbstractHurtingProjectile performs a swept hit test across the complete movement vector.
-        super.tick();
-    }
-
-    private void updateForwardChunkLoading() {
-        if (this.level() instanceof ServerLevel serverLevel) {
-            // Function: guided turns rebuild the diagonal-safe force-loaded corridor every tick.
-            forwardChunkLoader.update(serverLevel, this.position(), this.getDeltaMovement());
+        if (this.level().isClientSide()) {
+            super.tick();
+            return;
+        }
+        ProjectileFlightManager.beginTick(this);
+        Vec3 start = this.position(), end = start.add(this.getDeltaMovement());
+        try {
+            HitResult hit = ProjectileFlightManager.trace(this, start, end, launchSubLevelId, this::canHitEntity);
+            // Unloaded cached obstructions terminate the missile without calling onHit/detonation.
+            if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK
+                    && !ProjectileFlightManager.impactReady(this, blockHit)) return;
+            if (hit.getType() != HitResult.Type.MISS) this.onHit(hit);
+            if (!this.isRemoved()) ProjectileFlightManager.move(this, end);
+        } catch (TerrainCollisionCache.PendingRead pending) {
+            // Age still advances while a local collision-cache file is read asynchronously.
         }
     }
 
     @OnlyIn(Dist.CLIENT)
     private void handleClientLoopSound() {
         MissileSoundManager.updateMissile(this);
+    }
+
+    @OnlyIn(Dist.CLIENT) public void managedClientSound() {
+        // Render-only missiles are not ticked by ClientLevel, but retain their moving loop sound.
+        handleClientLoopSound();
     }
 
     @OnlyIn(Dist.CLIENT)
@@ -172,13 +245,21 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
         }
     }
 
+    @Override
+    public java.util.List<com.kodu16.vsie.foundation.projectile.ProjectileFxSpec> photonEffects() {
+        // Guidance transition FX remains age-gated even when the missile has left entity-ticking chunks.
+        if (entityData.get(DATA_AGE) < GUIDANCE_DELAY_TICKS) return java.util.List.of();
+        return java.util.List.of(new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(MISSILE_SWITCH_TRACK_FX),
+                new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(MISSILE_TRAIL_FX));
+    }
+
     @OnlyIn(Dist.CLIENT)
     private void startEntityFx(ResourceLocation fxId) {
         var fx = FXHelper.getFX(fxId);
         if (fx == null) {
             return;
         }
-        var effect = new EntityEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
+        var effect = new ProjectileEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
         effect.setForcedDeath(false);
         effect.start();
     }
@@ -244,7 +325,7 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
                 .orElse(false);
     }
 
-    private Vec3 limitTurnRate(Vec3 current, Vec3 ideal, float maxTurnRate) {
+    private static Vec3 limitTurnRate(Vec3 current, Vec3 ideal, float maxTurnRate) {
         double dotProduct = Mth.clamp(current.dot(ideal), -1.0D, 1.0D);
         double angle = Math.acos(dotProduct);
         if(angle <= maxTurnRate) {
@@ -354,6 +435,7 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
                         continue;
                     }
                     BlockPos targetPos = center.offset(x, y, z);
+                    if (!level.isLoaded(targetPos)) continue; // Do not load chunks outside the impact.
                     BlockState state = level.getBlockState(targetPos);
                     if (!canMissileBreakBlock(level, targetPos, state)) {
                         continue;
@@ -380,6 +462,7 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
     }
 
     protected boolean breakBlockAsMined(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) return false; // Query loaded terrain only.
         BlockState state = level.getBlockState(pos);
         if (!canMissileBreakBlock(level, pos, state)) {
             return false;
@@ -401,8 +484,19 @@ public abstract class AbstractMissileEntity extends AbstractHurtingProjectile im
     }
 
     @Override
+    public boolean shouldBeSaved() {
+        // The flight manager owns offscreen missiles; never duplicate them in chunk entity storage.
+        return false;
+    }
+
+    @Override
     public void remove(Entity.RemovalReason removalReason) {
-        forwardChunkLoader.release();
+        if (!this.level().isClientSide() && removalReason == Entity.RemovalReason.UNLOADED_TO_CHUNK) {
+            super.remove(removalReason);
+            ProjectileFlightManager.unloaded(this);
+            return;
+        }
+        ProjectileFlightManager.untrack(this);
         if (this.level() != null && this.level().isClientSide) {
             stopClientLoopSound();
         }

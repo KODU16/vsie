@@ -22,11 +22,16 @@ public class ControlSeatClientData {
     public volatile boolean pendingViewLockValue = false;
     public volatile UUID userUUID = null;
     public volatile double accumulatedmousex = 0;
+    // Keep filtered command values separate from raw virtual-stick displacement for an honest HUD.
+    public final com.kodu16.vsie.content.controlseat.SeatMouseInput mouseControl = new com.kodu16.vsie.content.controlseat.SeatMouseInput();
+    public double mouseYawCommand, mousePitchCommand;
     public volatile double accumulatedmousey = 0;
     public volatile double lastmousex = 0;
     public volatile double lastmousey = 0;
     public volatile boolean mouseAnchorSet = false;
     public volatile int throttle;
+    // Server-synchronized seat preference mask, used by the three pale-blue HUD badges.
+    public volatile int couplingModes;
     public volatile Quaterniond shiprot = new Quaterniond();
     public volatile Vector3d shipfacing = new Vector3d(0, 0, 0);
     public volatile Vector3d shipUp = new Vector3d(0, 0, 0);
@@ -35,6 +40,8 @@ public class ControlSeatClientData {
     public volatile double shipSpeed = 0.0D;
     public volatile Vector3d structureCenterWorld = new Vector3d();
     public volatile Vector3d structureVelocityWorld = new Vector3d();
+    public final com.kodu16.vsie.content.controlseat.client.HUD.HudVelocityCue velocityCue =
+            new com.kodu16.vsie.content.controlseat.client.HUD.HudVelocityCue();
     public volatile double seatGForce = 0.0D;
     public volatile boolean mouseLpress = false;
 
@@ -298,6 +305,8 @@ public class ControlSeatClientData {
     }
 
     public void reset() {
+        mouseControl.reset();
+        mouseYawCommand = mousePitchCommand = 0;
         accumulatedmousex = 0;
         accumulatedmousey = 0;
         lastmousex = 0;
@@ -314,6 +323,7 @@ public class ControlSeatClientData {
         pendingViewLockValue = false;
         userUUID = null;
         throttle = 0;
+        couplingModes = 0;
         shiprot = new Quaterniond();
         shipfacing = new Vector3d(0, 0, 0);
         shipUp = new Vector3d(0, 0, 0);
@@ -322,6 +332,7 @@ public class ControlSeatClientData {
         shipSpeed = 0.0D;
         structureCenterWorld = new Vector3d();
         structureVelocityWorld = new Vector3d();
+        velocityCue.reset();
         seatGForce = 0.0D;
         channel1 = false;
         channel2 = false;

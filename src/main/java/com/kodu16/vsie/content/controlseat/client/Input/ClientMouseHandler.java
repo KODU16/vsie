@@ -20,10 +20,23 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 
+@net.neoforged.fml.common.EventBusSubscriber(value = net.neoforged.api.distmarker.Dist.CLIENT, modid = "vsie")
 public class ClientMouseHandler {
     private static final double MANUAL_AIM_DISTANCE = 1024.0D;
-    private static final double CONTROL_MOUSE_X_RANGE = 2560.0D;
-    private static final double CONTROL_MOUSE_Y_RANGE = 1440.0D;
+    @net.neoforged.bus.api.SubscribeEvent
+    public static void onRenderFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        // Sample on the existing client thread; packet throttling prevents high FPS from flooding the server.
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) return;
+        if (minecraft.player.getVehicle() instanceof ControlSeatMountEntity mount) {
+            if (minecraft.isPaused()) {
+                var data = ClientDataManager.getClientDataForSeat(minecraft.player, mount.getBoundBlockPos());
+                if (data != null) data.reset();
+                return;
+            }
+            handle(minecraft.player, mount.getBoundBlockPos());
+        }
+    }
 
     public static final Logger LOGGER = LogUtils.getLogger();
     public boolean viewlock = false;
@@ -66,6 +79,12 @@ public class ClientMouseHandler {
         }
 
         data.setUserUUID(player.getUUID());
+        if (minecraft.screen != null || !minecraft.isWindowActive()) {
+            // An open menu or lost focus must not leave the last mouse deflection steering the ship.
+            data.reset();
+            ClientSeatInputSender.tickSend(pos, player.getUUID(), 0, 0, 0, false, data.viewLock, calculateManualAimTargetPos(player));
+            return;
+        }
         if (data.consumePendingViewRecentering() && data.isViewLocked()) {
             centerLockedView(player, minecraft, pos);
         }
@@ -80,12 +99,12 @@ public class ClientMouseHandler {
             return;
         }
 
-        double dx = data.getAccumulatedMousex();
-        double dy = data.getAccumulatedMousey();
         if (data.isViewLocked()) {
-            double controlX = normalizeControlInput(dx, CONTROL_MOUSE_X_RANGE);
-            double controlY = normalizeControlInput(dy, CONTROL_MOUSE_Y_RANGE);
-            ClientSeatInputSender.tickSend(pos, player.getUUID(), controlX, controlY, 0, data.mouseLpress, data.viewLock, aimTargetPos);
+            var command = data.mouseControl.sampleAt(System.nanoTime(),
+                    com.kodu16.vsie.config.SeatControlClientConfig.mouseSettings());
+            data.mouseYawCommand = command.yaw();
+            data.mousePitchCommand = command.pitch();
+            ClientSeatInputSender.tickSend(pos, player.getUUID(), command.yaw(), command.pitch(), 0, data.mouseLpress, data.viewLock, aimTargetPos);
         } else {
             // Function: unlocked view still uses left click to fire active weapons and manual heavy turrets.
             ClientSeatInputSender.tickSend(pos, player.getUUID(), 0, 0, 0, data.mouseLpress, data.viewLock, aimTargetPos);
@@ -97,10 +116,6 @@ public class ClientMouseHandler {
         Vec3 eyePos = player.getEyePosition();
         Vec3 lookVec = player.getLookAngle().normalize();
         return eyePos.add(lookVec.scale(MANUAL_AIM_DISTANCE));
-    }
-
-    private static double normalizeControlInput(double value, double range) {
-        return Math.max(-1.0D, Math.min(1.0D, value / range));
     }
 
     private static void handleWarpSelection(ControlSeatClientData data, Minecraft minecraft, BlockPos pos) {
@@ -142,7 +157,9 @@ public class ClientMouseHandler {
             return;
         }
 
-        if (jumpKey.isDown() && System.currentTimeMillis() - data.getLastKeyPressTime() > 800) {
+        if (jumpKey.consumeClick()) {
+            // A held key toggles once, independently of frame frequency.
+            while (jumpKey.consumeClick()) { }
             data.requestViewLock(!data.isViewLocked());
             data.reset();
             if (data.isViewLocked()) {

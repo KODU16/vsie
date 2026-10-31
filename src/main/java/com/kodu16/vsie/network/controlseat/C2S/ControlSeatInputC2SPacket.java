@@ -2,6 +2,7 @@ package com.kodu16.vsie.network.controlseat.C2S;
 
 import com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity;
 import com.kodu16.vsie.content.controlseat.server.ControlSeatServerData;
+import com.kodu16.vsie.content.controlseat.ControlSeatCoupling;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
@@ -82,7 +83,15 @@ public class ControlSeatInputC2SPacket implements CustomPacketPayload {
                 return;
             }
 
+            // Hidden flight controls are rejected on the server as well as omitted from the vehicle HUD.
+            if (!controlSeat.allowsDirectBodyControl()) keys &= ~(KeysInput.COUPLE_TORQUE | KeysInput.COUPLE_FORCE
+                    | KeysInput.TOGGLEFORCEASSIST | KeysInput.TOGGLETORQUEASSIST
+                    | KeysInput.TOGGLEANTIGRAVITY | KeysInput.TOGGLEAUTOLEVEL);
             ControlSeatServerData serverData = controlSeat.getServerData();
+            // Mode changes are independent of ordinary assist toggle edges.
+            if ((keys & KeysInput.COUPLE_THROTTLE)!=0) serverData.coupling.toggle(ControlSeatCoupling.THROTTLE);
+            if ((keys & KeysInput.COUPLE_TORQUE)!=0) serverData.coupling.toggle(ControlSeatCoupling.TORQUE);
+            if ((keys & KeysInput.COUPLE_FORCE)!=0) serverData.coupling.toggle(ControlSeatCoupling.FORCE);
             if ((keys & KeysInput.CHANNEL1) != 0) {
                 serverData.channel1 = !serverData.getChannel1();
             }
@@ -110,7 +119,7 @@ public class ControlSeatInputC2SPacket implements CustomPacketPayload {
                     serverData.isshieldon = true;
                 }
             }
-            if ((keys & KeysInput.TOGGLEFORCEASSIST) != 0) {
+            if ((keys & KeysInput.TOGGLEFORCEASSIST) != 0 && !serverData.coupling.enabled(ControlSeatCoupling.FORCE)) {
                 // Function: active rail acceleration can hard-disable force assist and reject re-enable attempts for that tick.
                 if (!serverData.isForceAssistSuppressedByAccelerator) {
                     serverData.isforceassiston = !serverData.isforceassiston;
@@ -118,7 +127,7 @@ public class ControlSeatInputC2SPacket implements CustomPacketPayload {
                     serverData.isforceassiston = false;
                 }
             }
-            if ((keys & KeysInput.TOGGLETORQUEASSIST) != 0) {
+            if ((keys & KeysInput.TOGGLETORQUEASSIST) != 0 && !serverData.coupling.enabled(ControlSeatCoupling.TORQUE)) {
                 serverData.istorqueassiston = !serverData.istorqueassiston;
             }
             if ((keys & KeysInput.TOGGLEANTIGRAVITY) != 0) {
@@ -133,6 +142,7 @@ public class ControlSeatInputC2SPacket implements CustomPacketPayload {
             }
 
             serverData.isviewlocked = pkt.isviewlock;
+            serverData.applyCoupledAssists();
             // Function: cache the uploaded manual aim point for heavy turret targetPos use.
             serverData.manualAimTargetX = pkt.aimTargetX;
             serverData.manualAimTargetY = pkt.aimTargetY;
@@ -154,6 +164,9 @@ public class ControlSeatInputC2SPacket implements CustomPacketPayload {
         public static final int TOGGLETORQUEASSIST = 1 << 7;
         public static final int TOGGLEANTIGRAVITY = 1 << 8;
         public static final int TOGGLEAUTOLEVEL = 1 << 9;
+        public static final int COUPLE_THROTTLE = 1 << 10;
+        public static final int COUPLE_TORQUE = 1 << 11;
+        public static final int COUPLE_FORCE = 1 << 12;
     }
 
     @Override

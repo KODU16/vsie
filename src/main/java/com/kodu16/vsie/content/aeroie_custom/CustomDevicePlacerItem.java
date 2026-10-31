@@ -49,6 +49,8 @@ public final class CustomDevicePlacerItem extends Item {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
+        // Reject selection as well as placement for non-operators.
+        if (!CustomTerminalPermissions.check(player)) return InteractionResultHolder.fail(stack);
         if (player.isShiftKeyDown() && level.isClientSide) {
             ClientAccess.openSelector(hand);
             return InteractionResultHolder.success(stack);
@@ -60,6 +62,8 @@ public final class CustomDevicePlacerItem extends Item {
     public InteractionResult useOn(UseOnContext context) {
         Level level = context.getLevel();
         Player interactingPlayer = context.getPlayer();
+        // Validate before any client UI or server world mutation.
+        if (!CustomTerminalPermissions.check(interactingPlayer)) return InteractionResult.FAIL;
         if (interactingPlayer != null && interactingPlayer.isShiftKeyDown()) {
             if (level.isClientSide) {
                 ClientAccess.openSelector(context.getHand());
@@ -82,6 +86,16 @@ public final class CustomDevicePlacerItem extends Item {
             return InteractionResult.FAIL;
         }
 
+        return placeDefinition(context, definition, false);
+    }
+
+    /** Ordinary crafted parts share geometry placement, but consume only after initialization succeeds. */
+    public static InteractionResult placeDefinition(UseOnContext context, CustomDeviceDefinition definition, boolean consume) {
+        Level level = context.getLevel();
+        Player player = context.getPlayer();
+        if (player == null || player.isSpectator()) return InteractionResult.FAIL;
+        if (level.isClientSide) return InteractionResult.SUCCESS;
+        if (CustomDeviceResourceGuard.firstMissingObj(definition).isPresent()) return InteractionResult.FAIL;
         BlockPos clicked = context.getClickedPos();
         int[] targetCoordinates = CustomDeviceAnchor.placementTarget(
                 clicked.getX(), clicked.getY(), clicked.getZ(),
@@ -100,14 +114,19 @@ public final class CustomDevicePlacerItem extends Item {
         if (state == null) {
             return InteractionResult.FAIL;
         }
-        if (!player.mayUseItemAt(target, context.getClickedFace(), context.getItemInHand())
+        if (!level.mayInteract(player, target)
+                || !player.mayUseItemAt(target, context.getClickedFace(), context.getItemInHand())
                 || !level.getBlockState(target).canBeReplaced() || !level.setBlock(target, state, 3)) {
             return InteractionResult.FAIL;
         }
         BlockEntity blockEntity = level.getBlockEntity(target);
         if (blockEntity instanceof CustomDeviceBlockEntity customDevice) {
             customDevice.setDefinitionJson(definition.toJson());
+        } else {
+            level.removeBlock(target, false);
+            return InteractionResult.FAIL;
         }
+        if (consume) context.getItemInHand().shrink(1);
         player.displayClientMessage(Component.translatable(
                 "item.vsie.custom_turret_placer.placed", definition.name), true);
         return InteractionResult.CONSUME;
@@ -120,6 +139,9 @@ public final class CustomDevicePlacerItem extends Item {
             CustomDeviceDefinition definition = CustomDeviceDefinition.fromJson(getDefinitionJson(stack));
             tooltip.add(Component.translatable("item.vsie.custom_turret_placer.selected", definition.name)
                     .withStyle(ChatFormatting.AQUA));
+            // Show provenance on the item as well as in the shared definition selector.
+            tooltip.add(Component.translatable("screen.vsie.custom_gecko.source." + definition.assetSource)
+                    .withStyle(ChatFormatting.GRAY));
         } catch (IllegalArgumentException exception) {
             tooltip.add(Component.translatable("item.vsie.custom_turret_placer.unselected")
                     .withStyle(ChatFormatting.GRAY));

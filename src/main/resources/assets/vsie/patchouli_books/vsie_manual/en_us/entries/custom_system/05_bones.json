@@ -1,0 +1,28 @@
+{
+  "name": "05 · Bones and Emission Points",
+  "icon": "minecraft:target",
+  "category": "vsie:custom_system",
+  "sortnum": 5,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Parents Move Children",
+      "text": "Children inherit parent position, rotation, and scale. Put stationary base geometry under root, yawing geometry under turret, and elevating geometry under cannon. Functional group names are part of the device contract; do not rename them just to tidy the list. Ordinary component bones may use custom names, without cyclic parenting."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Basic OBJ Hierarchies",
+      "text": "Turret: root → turret → cannon → long_cannon → firepoint1. Fixed weapon: root → firepoint1. Thruster: root → flamepoint1, with optional trailpoint1. Number emission points consecutively without gaps. Manage their count with add/remove actions. Place points at muzzles or exhausts; points need no visible mesh."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Direction Conventions",
+      "text": "Assembled OBJ uses local +Z as its baseline emission direction; native GeckoLib uses local -Z. Each asset type receives a matching initial camera, so camera orientation requires no model edits. If actual firing points the wrong way, check the point and parent rotations and the authored forward axis."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Direction Conventions",
+      "text": "Orbiting the camera does not repair a definition."
+    }
+  ]
+}

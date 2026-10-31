@@ -1,5 +1,6 @@
 package com.kodu16.vsie.content.thruster;
 
+import com.kodu16.vsie.content.vectorthruster.VectorThrusterAim;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
@@ -15,6 +16,8 @@ public class Initialize {
         return new Vector3d(direction.getStepX(), direction.getStepY(), direction.getStepZ());
     }
 
+
+
     public static void initialize(Level level, BlockPos pos, BlockState state) {
         if (level.isClientSide()) return;
 
@@ -26,33 +29,9 @@ public class Initialize {
             data.setDirectionY(toVector3d(state.getValue(FACING).getOpposite()));
 
             Direction facing = state.getValue(FACING);
-            // Function: map Minecraft block facing into the vector-thruster model coordinate basis.
-            Matrix3d modelCoordAxis = switch (facing){
-                case DOWN -> new Matrix3d(
-                        -1,0,0,
-                        0,1,0,
-                        0,0,1);
-                case UP -> new Matrix3d(
-                        1,0,0,
-                        0,-1,0,
-                        0,0,1);
-                case EAST -> new Matrix3d(
-                        0,-1,0,
-                        -1,0,0,
-                        0,0,1);
-                case WEST -> new Matrix3d(
-                        0,1,0,
-                        1,0,0,
-                        0,0,1);
-                case SOUTH -> new Matrix3d(
-                        -1,0,0,
-                        0,0,1,
-                        0,-1,0);
-                case NORTH -> new Matrix3d(
-                        -1,0,0,
-                        0,0,-1,
-                        0,1,0);
-            };
+            // Share the exact renderer basis with the dependency-free aiming solver.
+            Matrix3d modelCoordAxis = VectorThrusterAim.installationBasis(
+                    facing.getStepX(), facing.getStepY(), facing.getStepZ());
             data.setCoordAxis(modelCoordAxis);
         }
     }

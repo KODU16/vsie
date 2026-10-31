@@ -3,6 +3,8 @@ package com.kodu16.vsie.content.bullet.entity;
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.content.bullet.BulletData;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
+import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
+import com.kodu16.vsie.foundation.projectile.PenetrationBlockDamage;
 import com.lowdragmc.photon.client.fx.FX;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -10,22 +12,18 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
 public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
-    public static final double SPEED = 21.0D;
+    public static final double SPEED = 50.0D;
     private static final float BLOCK_BREAK_TNT_CHANCE = 0.0F;
     private static final int PIERCING_DURATION_TICKS = 10;
     private static final double BLOCK_BREAK_RADIUS = 5.0D;
     private int configuredMaxLifeTimeTicks = -1;
     private boolean lifetimeExpireExplosionEnabled = true;
-    private boolean piercingStarted = false;
-    private int piercingTicks = 5;
 
     public HeavyElectroMagnetBulletEntity(EntityType<? extends AbstractBulletEntity> type, Level pLevel) {
         super(type, pLevel);
@@ -73,23 +71,20 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
         this.lifetimeExpireExplosionEnabled = enabled;
     }
 
-    protected boolean isPiercingStarted() {
-        return piercingStarted;
-    }
-
     @Override
     protected boolean shouldDiscardAfterEntityHit(EntityHitResult result) {
+        // Preserve through-flight on entity contacts; only block contact consumes the one-shot terrain path.
         return false;
     }
 
     @Override
     protected boolean shouldDiscardAfterBlockHit(BlockHitResult result) {
-        return false;
+        // Duration now measures one-shot penetration distance, never a surviving impact entity.
+        return true;
     }
 
     @Override
     protected void onHitEntity(EntityHitResult result) {
-        this.piercingStarted = true;
         Entity target = result.getEntity();
         if (target != null) {
             target.hurt(this.level().damageSources().onFire(), 15);
@@ -98,32 +93,12 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
 
     @Override
     protected void onHitBlock(BlockHitResult result) {
-        this.piercingStarted = true;
+        // End tracking/Photon emission at the actual contact before invoking any destructive callbacks.
+        this.setPos(result.getLocation());
+        this.discard();
         if (breaksBlocksEnabled() && this.level() instanceof ServerLevel serverLevel) {
-            // Function: heavy electromagnetic rounds break a sphere at the first impact point, then keep boring forward.
-            destroyBlocksInSphere(serverLevel, result.getLocation(), getBlockBreakRadius());
-        }
-    }
-
-    @Override
-    protected void afterServerBulletMove(HitResult hitResult) {
-        if (!this.piercingStarted) {
-            return;
-        }
-
-        if (isCurrentChunkCollisionEligible()
-                && breaksBlocksEnabled()
-                && hitResult.getType() != HitResult.Type.BLOCK
-                && this.level() instanceof ServerLevel serverLevel) {
-            BlockState state = serverLevel.getBlockState(this.blockPosition());
-            if (!state.isAir() && state.isCollisionShapeFullBlock(serverLevel, this.blockPosition())) {
-                destroyBlocksInSphere(serverLevel, this.position(), getBlockBreakRadius());
-            }
-        }
-
-        this.piercingTicks++;
-        if (this.piercingTicks >= getPiercingDurationTicks()) {
-            this.discard();
+            PenetrationBlockDamage.destroy(serverLevel,result.getLocation(),getDeltaMovement(),
+                    getPiercingDurationTicks(),getBlockBreakRadius(),result.getBlockPos());
         }
     }
 
@@ -142,8 +117,15 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
     }
 
     @Override
+    public java.util.List<com.kodu16.vsie.foundation.projectile.ProjectileFxSpec> photonEffects() {
+        // Match the native lifecycle's +Y-to-velocity orientation in the independent visual stream.
+        return super.photonEffects().stream().map(spec -> new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(
+                spec.id(), spec.scale(), spec.rotX(), spec.rotY(), spec.rotZ(), true)).toList();
+    }
+
+    @Override
     protected void startLifecycleFx(FX fx) {
-        var effect = new EntityEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.NONE);
+        var effect = new ProjectileEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.NONE);
         Vec3 velocity = this.getDeltaMovement();
         if (velocity.lengthSqr() > 1.0E-6D) {
             Vec3 direction = velocity.normalize();
@@ -169,8 +151,6 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
         super.addAdditionalSaveData(tag);
         tag.putInt("ConfiguredMaxLifeTimeTicks", this.configuredMaxLifeTimeTicks);
         tag.putBoolean("LifetimeExpireExplosionEnabled", this.lifetimeExpireExplosionEnabled);
-        tag.putBoolean("PiercingStarted", this.piercingStarted);
-        tag.putInt("PiercingTicks", this.piercingTicks);
     }
 
     @Override
@@ -182,11 +162,6 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
         if (tag.contains("LifetimeExpireExplosionEnabled")) {
             this.lifetimeExpireExplosionEnabled = tag.getBoolean("LifetimeExpireExplosionEnabled");
         }
-        if (tag.contains("PiercingStarted")) {
-            this.piercingStarted = tag.getBoolean("PiercingStarted");
-        }
-        if (tag.contains("PiercingTicks")) {
-            this.piercingTicks = tag.getInt("PiercingTicks");
-        }
+        // Legacy post-impact counters are intentionally ignored; they no longer control flight.
     }
 }

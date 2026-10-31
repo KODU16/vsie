@@ -8,7 +8,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -33,8 +32,11 @@ public class MouseInputMixin {
                 data.setMouseAnchorSet(true);
                 return;
             }
-            data.setAccumulatedx(Mth.clamp(data.getAccumulatedMousex() + xpos - data.getLastMousex(), -2560, 2560));
-            data.setAccumulatedy(Mth.clamp(data.getAccumulatedMousey() + ypos - data.getLastMousey(), -1440, 1440));
+            // Both axes share the configurable range; the mapper also retains deltas for velocity mode.
+            data.mouseControl.addDelta(xpos - data.getLastMousex(), ypos - data.getLastMousey(),
+                    com.kodu16.vsie.config.SeatControlClientConfig.mouseSettings());
+            data.setAccumulatedx(data.mouseControl.positionX());
+            data.setAccumulatedy(data.mouseControl.positionY());
             data.setLastMousex(xpos);
             data.setLastMousey(ypos);
         } else if (data != null) {
@@ -68,10 +70,7 @@ public class MouseInputMixin {
     @Inject(method = "onScroll(JDD)V", at = @At("HEAD"), cancellable = true, remap = false)
     private void onMouseScroll(long window, double xoffset, double yoffset, CallbackInfo ci) {
         if (shouldYieldToOpenScreen()) {
-            ClientMouseHandler.LOGGER.info(
-                    "[VSIE-MOUSE] phase=YIELD_TO_SCREEN input=SCROLL screen={} deltaX={} deltaY={}",
-                    Minecraft.getInstance().screen.getClass().getName(), xoffset, yoffset
-            );
+            // Normal GUI input must not produce diagnostic messages for each scroll event.
             return;
         }
         LocalPlayer player = Minecraft.getInstance().player;

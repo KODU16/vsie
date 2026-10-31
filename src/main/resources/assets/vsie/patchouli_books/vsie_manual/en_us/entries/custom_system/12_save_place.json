@@ -1,0 +1,33 @@
+{
+  "name": "12 · Save, Load, and Place",
+  "icon": "vsie:custom_turret_placer",
+  "category": "vsie:custom_system",
+  "sortnum": 12,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Save Your Work",
+      "text": "Choose Save at the top of the editor and supply a filename and optional directory. Blank uses the default location; a new directory can be entered. Display name, ID, and filename serve different purposes; choose distinct, recognizable values. Save after editing, then load the definition to confirm its resources and settings persisted."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Save Your Work",
+      "text": "A visible preview alone does not mean the work was saved."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Select and Place",
+      "text": "Switch to Custom Device Placer. Shift-right-click opens its selector; select a definition on the left, inspect the central preview, and confirm Load. Ordinary right-click places according to the mounting face. Filter by device type."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Select and Place",
+      "text": "By default the library lists usable definitions; Show non-AeroIE custom components reveals other folders, which may not be directly placeable devices."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Connect to the Ship",
+      "text": "After placement, connect functional devices using the Control Seat workflow and provide their required energy, ammunition, or fuel. Inspect orientation, emission points, and consumption on a small structure first. Preview camera pan/zoom does not alter the world mounting position or the definition dimensions."
+    }
+  ]
+}

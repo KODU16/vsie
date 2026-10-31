@@ -48,7 +48,16 @@ public class NearbyShipsS2CPacket implements CustomPacketPayload {
             buf.writeDouble((double) attr.get("x"));
             buf.writeDouble((double) attr.get("y"));
             buf.writeDouble((double) attr.get("z"));
+            // Carry the server's measured speed instead of letting marker labels fall back to zero.
+            buf.writeDouble(toSpeed(attr.get("speed")));
             buf.writeVarInt(toInt(attr.get("targetIndex")));
+            // Structured labels are optional; ordinary ships carry no extra strings.
+            boolean spawnerShip = Boolean.TRUE.equals(attr.get("spawnerShip"));
+            buf.writeBoolean(spawnerShip);
+            if (spawnerShip) {
+                buf.writeUtf(com.kodu16.vsie.integration.spawner.SpawnerShipLabel.text(attr.get("shipName")));
+                buf.writeUtf(com.kodu16.vsie.integration.spawner.SpawnerShipLabel.text(attr.get("shipModel")));
+            }
         }
     }
 
@@ -68,7 +77,15 @@ public class NearbyShipsS2CPacket implements CustomPacketPayload {
             attr.put("x", buf.readDouble());
             attr.put("y", buf.readDouble());
             attr.put("z", buf.readDouble());
+            // Keep this field in the same order as encode, ahead of target indexes and optional labels.
+            attr.put("speed", buf.readDouble());
             attr.put("targetIndex", buf.readVarInt());
+            // Read the same optional fields so clients never infer blueprint identity from a name.
+            if (buf.readBoolean()) {
+                attr.put("spawnerShip", true);
+                attr.put("shipName", buf.readUtf());
+                attr.put("shipModel", buf.readUtf());
+            }
 
             data.put(key, attr);
         }
@@ -104,6 +121,12 @@ public class NearbyShipsS2CPacket implements CustomPacketPayload {
     @Override
     public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
         return TYPE;
+    }
+
+    private static double toSpeed(Object value) {
+        // Older/incomplete scan entries may omit telemetry; never send NaN or a negative magnitude.
+        double speed = value instanceof Number number ? number.doubleValue() : 0.0D;
+        return Double.isFinite(speed) && speed >= 0.0D ? speed : 0.0D;
     }
 
     private static int toInt(Object value) {

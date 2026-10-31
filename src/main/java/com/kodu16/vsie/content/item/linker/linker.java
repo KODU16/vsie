@@ -1,9 +1,12 @@
 package com.kodu16.vsie.content.item.linker;
 
+import com.kodu16.vsie.content.controlseat.vehicle.VehicleWheelControl;
+
 import com.kodu16.vsie.content.controlseat.AbstractControlSeatBlockEntity;
 import com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity;
 import com.kodu16.vsie.content.misc.electromagnet_rail.structure.core.ElectroMagnetRailCoreBlockEntity;
 import com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonBlockEntity;
+import com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlockEntity;
 import com.kodu16.vsie.content.misc.enemy_autocannon.EnemyAutocannonBlockEntity;
 import com.kodu16.vsie.content.screen.AbstractScreenBlockEntity;
 import com.kodu16.vsie.content.shield.ShieldGeneratorBlockEntity;
@@ -216,6 +219,11 @@ public class linker extends Item {
         }
 
         Vec3 peripheralPos = Vec3.atLowerCornerOf(clickedPos);
+        // Aeronautics suspension links use the same ownership and same-sublevel checks as other peripherals.
+        if (clickedBlockEntity instanceof VehicleWheelControl) {
+            return linkControlSeatPeripheral(player, controlSeat, controllerPos, peripheralPos, clickedPos,
+                    clickedBlockEntity, AbstractControlSeatBlockEntity.WHEEL_SUSPENSION_PERIPHERAL_TYPE, "wheel_suspension");
+        }
         if (clickedBlockEntity instanceof VerticleLaunchingSlotBlockEntity) {
             showLinkerMessage(player, "vertical_slots_core_only");
             return InteractionResult.CONSUME;
@@ -243,6 +251,11 @@ public class linker extends Item {
                     AbstractControlSeatBlockEntity.ENEMY_CANNON_PERIPHERAL_TYPE,
                     "enemy_autocannon"
             );
+        }
+        // Check enemy propulsion before its shared thruster base to keep player-seat bindings separate.
+        if (clickedBlockEntity instanceof EnemyThrusterBlockEntity) {
+            return linkControlSeatPeripheral(player, controlSeat, controllerPos, peripheralPos, clickedPos, clickedBlockEntity,
+                    AbstractControlSeatBlockEntity.ENEMY_THRUSTER_PERIPHERAL_TYPE, "enemy_thruster");
         }
         if (clickedBlockEntity instanceof AbstractThrusterBlockEntity) {
             return linkControlSeatPeripheral(player, controlSeat, controllerPos, peripheralPos, clickedPos, clickedBlockEntity, 0, "thruster");
@@ -417,6 +430,7 @@ public class linker extends Item {
     }
 
     private int getControlSeatPeripheralType(BlockEntity blockEntity) {
+        if (blockEntity instanceof VehicleWheelControl) return AbstractControlSeatBlockEntity.WHEEL_SUSPENSION_PERIPHERAL_TYPE;
         if (blockEntity instanceof VerticleLaunchingSlotBlockEntity) {
             return -1;
         }
@@ -425,6 +439,9 @@ public class linker extends Item {
         }
         if (blockEntity instanceof EnemyAutocannonBlockEntity) {
             return AbstractControlSeatBlockEntity.ENEMY_CANNON_PERIPHERAL_TYPE;
+        }
+        if (blockEntity instanceof EnemyThrusterBlockEntity) {
+            return AbstractControlSeatBlockEntity.ENEMY_THRUSTER_PERIPHERAL_TYPE;
         }
         if (blockEntity instanceof AbstractThrusterBlockEntity) {
             return 0;
@@ -454,6 +471,8 @@ public class linker extends Item {
     }
 
     private BlockPos getStoredLinkedControlSeatPos(BlockEntity blockEntity) {
+        if (blockEntity instanceof VehicleWheelControl wheel) return wheel.vsie$getVehicleSeat();
+        if (blockEntity instanceof EnemyThrusterBlockEntity thruster) return thruster.getLinkedEnemyCorePos();
         if (blockEntity instanceof EnemyCannonBlockEntity cannon) {
             return cannon.getLinkedEnemyCorePos();
         }
@@ -535,6 +554,14 @@ public class linker extends Item {
     }
 
     private void setStoredPeripheralControlSeat(BlockEntity blockEntity, BlockPos controlSeatPos) {
+        if (blockEntity instanceof VehicleWheelControl wheel) {
+            wheel.vsie$setVehicleSeat(controlSeatPos);
+            return;
+        }
+        if (blockEntity instanceof EnemyThrusterBlockEntity thruster) {
+            thruster.setLinkedEnemyCorePos(controlSeatPos);
+            return;
+        }
         if (blockEntity instanceof EnemyCannonBlockEntity cannon) {
             cannon.setLinkedEnemyCorePos(controlSeatPos);
             return;
@@ -585,6 +612,15 @@ public class linker extends Item {
     }
 
     private void clearStoredPeripheralControlSeat(BlockEntity blockEntity) {
+        if (blockEntity instanceof VehicleWheelControl wheel) {
+            wheel.vsie$setVehicleSeat(null);
+            return;
+        }
+        if (blockEntity instanceof EnemyThrusterBlockEntity thruster) {
+            thruster.setLinkedEnemyCorePos(BlockPos.ZERO);
+            thruster.setVisualActive(false);
+            return;
+        }
         if (blockEntity instanceof EnemyCannonBlockEntity cannon) {
             cannon.setLinkedEnemyCorePos(BlockPos.ZERO);
             return;

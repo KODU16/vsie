@@ -16,8 +16,8 @@ public class BasicVectorThrusterBlockEntity extends AbstractVectorThrusterBlockE
 
     @Override
     public float getMaxFlameDistance() {
-        // Visual scale for the basic vector thruster flame.
-        return 8;
+        // Restore native trail length and adjust utilization without enlarging low-throttle flames.
+        return 8.0F;
     }
 
     public BasicVectorThrusterBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {

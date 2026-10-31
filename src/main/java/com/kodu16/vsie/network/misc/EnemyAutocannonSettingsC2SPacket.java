@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 public record EnemyAutocannonSettingsC2SPacket(
-        BlockPos pos, double spreadAngle, int shotIntervalTicks, int burstShots
+        BlockPos pos, double spreadAngle, int shotIntervalTicks, int burstShots, double projectileSpeed, int projectileLifetimeTicks
 ) implements CustomPacketPayload {
     public static final Type<EnemyAutocannonSettingsC2SPacket> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(vsie.ID, "enemy_autocannon_settings")
@@ -28,11 +28,14 @@ public record EnemyAutocannonSettingsC2SPacket(
         buffer.writeDouble(packet.spreadAngle);
         buffer.writeVarInt(packet.shotIntervalTicks);
         buffer.writeVarInt(packet.burstShots);
+        // Numeric ballistics use the same ordering in the menu and save payloads.
+        buffer.writeDouble(packet.projectileSpeed);
+        buffer.writeVarInt(packet.projectileLifetimeTicks);
     }
 
     private static EnemyAutocannonSettingsC2SPacket decode(FriendlyByteBuf buffer) {
         return new EnemyAutocannonSettingsC2SPacket(
-                buffer.readBlockPos(), buffer.readDouble(), buffer.readVarInt(), buffer.readVarInt()
+                buffer.readBlockPos(), buffer.readDouble(), buffer.readVarInt(), buffer.readVarInt(), buffer.readDouble(), buffer.readVarInt()
         );
     }
 
@@ -41,7 +44,8 @@ public record EnemyAutocannonSettingsC2SPacket(
             if (!(context.player() instanceof ServerPlayer player)
                     || !(player.containerMenu instanceof EnemyAutocannonContainerMenu menu)
                     || !menu.getBlockPosition().equals(packet.pos)
-                    || !Double.isFinite(packet.spreadAngle)) {
+                    || !Double.isFinite(packet.spreadAngle)
+                    || !Double.isFinite(packet.projectileSpeed) || packet.projectileSpeed <= 0 || packet.projectileLifetimeTicks < 1) {
                 return;
             }
             BlockEntity blockEntity = player.serverLevel().getBlockEntity(packet.pos);
@@ -53,7 +57,7 @@ public record EnemyAutocannonSettingsC2SPacket(
                 return;
             }
             // Function: server-side clamping rejects numeric abuse while permitting valid GUI settings.
-            autocannon.applySettings(packet.spreadAngle, packet.shotIntervalTicks, packet.burstShots);
+            autocannon.applySettings(packet.spreadAngle, packet.shotIntervalTicks, packet.burstShots, packet.projectileSpeed, packet.projectileLifetimeTicks);
         });
     }
 

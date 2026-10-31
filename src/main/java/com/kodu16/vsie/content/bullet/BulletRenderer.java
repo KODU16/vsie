@@ -49,6 +49,10 @@ public class BulletRenderer<T extends AbstractBulletEntity> extends EntityRender
                 pEntity.getRenderWidth() / 4.0F,
                 pEntity.getRenderWidth() / 4.0F
         );
+        // Custom bullets must be centered on their entity/muzzle, not half a width above it.
+        if (pEntity instanceof com.kodu16.vsie.content.aeroie_custom.CustomTurretProjectileEntity) {
+            pPoseStack.translate(0, -2, 0);
+        }
         VertexConsumer vertexconsumer = pBuffer.getBuffer(translucentbeamrendertype.SOLID_TRANSLUCENT_BEAM);
         PoseStack.Pose pose = pPoseStack.last();
         Matrix4f matrix4f = pose.pose();

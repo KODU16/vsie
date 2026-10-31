@@ -14,7 +14,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 public class CenixPlasmaBulletEntity extends AbstractBulletEntity {
-    public static final double SPEED = 10.0D;
+    public static final double SPEED = 30.0D;
     private static final double BLOCK_BREAK_RADIUS = 10.0D;
     private static final float BLOCK_BREAK_TNT_CHANCE = 0.0F;
     private static final ResourceLocation CENIX_PLASMA_BULLET_HIT_FX = ResourceLocation.fromNamespaceAndPath("vsie", "cenix_plasma_bullet_hit");

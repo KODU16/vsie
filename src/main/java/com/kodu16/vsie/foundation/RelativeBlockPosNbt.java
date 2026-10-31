@@ -10,7 +10,6 @@ import org.slf4j.Logger;
 /** Stores block links as owner-relative offsets so Sable plot relocation cannot invalidate them. */
 public final class RelativeBlockPosNbt {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final String LINK_TRACE_PREFIX = "[VSIE-LINK-TRACE]";
     private static final String RELATIVE_SUFFIX = "Relative";
 
     private RelativeBlockPosNbt() {
@@ -34,35 +33,27 @@ public final class RelativeBlockPosNbt {
             if (offset.length == 3) {
                 return ownerPos.offset(offset[0], offset[1], offset[2]);
             }
-            LOGGER.warn("{} phase=REVERSE_READ_INVALID_RELATIVE key={} owner={} length={}",
-                    LINK_TRACE_PREFIX, key, ownerPos, offset.length);
+            // Report malformed persisted data, but do not log successful legacy migrations.
+            LOGGER.warn("Invalid AeroIE relative block link: key={} owner={} length={}",
+                    key, ownerPos, offset.length);
         }
         if (tag.contains(key, Tag.TAG_LONG)) {
             BlockPos absolute = BlockPos.of(tag.getLong(key));
-            traceLegacyAbsolute(key, ownerPos, absolute, "long");
             return nullable && absolute.equals(BlockPos.ZERO) ? null : absolute;
         }
         if (tag.contains(key, Tag.TAG_INT_ARRAY)) {
             int[] absolute = tag.getIntArray(key);
             if (absolute.length == 3) {
                 BlockPos position = new BlockPos(absolute[0], absolute[1], absolute[2]);
-                traceLegacyAbsolute(key, ownerPos, position, "int_array");
                 return nullable && position.equals(BlockPos.ZERO) ? null : position;
             }
         }
         if (tag.contains(key, Tag.TAG_COMPOUND)) {
             CompoundTag absolute = tag.getCompound(key);
             BlockPos position = new BlockPos(absolute.getInt("x"), absolute.getInt("y"), absolute.getInt("z"));
-            traceLegacyAbsolute(key, ownerPos, position, "compound");
             return nullable && position.equals(BlockPos.ZERO) ? null : position;
         }
         return nullable ? null : BlockPos.ZERO;
     }
 
-    private static void traceLegacyAbsolute(String key, BlockPos ownerPos, BlockPos targetPos, String format) {
-        if (!targetPos.equals(BlockPos.ZERO)) {
-            LOGGER.info("{} phase=REVERSE_READ_LEGACY key={} owner={} target={} format={}",
-                    LINK_TRACE_PREFIX, key, ownerPos, targetPos, format);
-        }
-    }
 }

@@ -1,0 +1,28 @@
+{
+  "name": "02 · Prepare and Export Resources",
+  "icon": "minecraft:stone",
+  "category": "vsie:custom_system",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Where Files Go",
+      "text": "AeroIE_custom in the game directory is the working root. turret, weapon, thruster, and decoration hold the four device types; components holds shared parts. A definition stores resource references and does not by itself package every dependency. Use Resource Packaging when sharing."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "OBJ Model Packages",
+      "text": "An OBJ package uses a same-named folder and OBJ, MTL, PNG trio, such as turret/demo/demo.obj, demo.mtl, demo.png. Keep material references intact; copying the OBJ alone is insufficient. Bind the package in component properties, verify the texture, then adjust position and scale."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Export World Geometry",
+      "text": "Choose Region OBJ Export Tool from the wheel. Right-click two corners in one dimension, then right-click again to open export settings. Shift-right-click clears the selection."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Export World Geometry",
+      "text": "Active Sable sublevels are not supported by this exporter; prepare static geometry in the ordinary world, export to the desired directory, and select the package in the editor."
+    }
+  ]
+}

@@ -3,6 +3,7 @@ package com.kodu16.vsie.content.aeroie_custom;
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.content.bullet.BulletData;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
+import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
 import com.lowdragmc.photon.client.fx.FX;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -33,6 +34,18 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
             SynchedEntityData.defineId(CustomTurretProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
     private static final net.minecraft.network.syncher.EntityDataAccessor<Float> DATA_PROJECTILE_FX_ROT_Z =
             SynchedEntityData.defineId(CustomTurretProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<CompoundTag> DATA_MODEL =
+            SynchedEntityData.defineId(CustomTurretProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.COMPOUND_TAG);
+    // Identical rounds share one validated visual snapshot; bound the client-side configuration cache.
+    private static final java.util.Map<CompoundTag, CustomProjectileModel> CLIENT_MODELS =
+            new java.util.LinkedHashMap<>(32, 0.75F, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<CompoundTag, CustomProjectileModel> entry) { return size() > 128; }
+            };
+    private CompoundTag configuredModel = new CompoundTag();
+    private CompoundTag clientModelTag;
+    private CustomProjectileModel clientModel;
+    private net.minecraft.core.BlockPos modelSourcePos = net.minecraft.core.BlockPos.ZERO;
+
     private double configuredSpeed = 6.0D;
     private float configuredScale = 1.0F;
     private float configuredDamage = 15.0F;
@@ -47,7 +60,13 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
         super(type, level);
     }
 
-    public void configure(CustomDeviceDefinition definition) {
+    // Keep the existing configuration entry point available to integrations.
+    public void configure(CustomDeviceDefinition definition) { configure(definition, blockPosition()); }
+
+    public void configure(CustomDeviceDefinition definition, net.minecraft.core.BlockPos sourcePos) {
+        modelSourcePos = sourcePos.immutable();
+        configuredModel = definition.projectileModel.enabled() ? definition.projectileModel.toTag() : new CompoundTag();
+        entityData.set(DATA_MODEL, configuredModel);
         // Function: definitions store blocks/second while entities advance in blocks/tick.
         configuredSpeed = definition.projectileSpeedBlocksPerSecond / 20.0D;
         configuredScale = definition.projectileScale;
@@ -82,6 +101,19 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
         setDataBase(BulletData.createWithAwake(CustomFxResources.toResourceLocation(fx)));
         clientAppliedProjectileFx = fx;
     }
+
+    // Decode only on the client when the visual configuration changes, never per server impact callback.
+    public CustomProjectileModel projectileModel() {
+        CompoundTag current = entityData.get(DATA_MODEL);
+        if (clientModel == null || clientModelTag != current) {
+            clientModelTag = current;
+            clientModel = CLIENT_MODELS.computeIfAbsent(current, CustomProjectileModel::fromTag);
+        }
+        return clientModel;
+    }
+
+    public float projectileModelScale() { return entityData.get(DATA_SCALE); }
+    public net.minecraft.core.BlockPos modelSourcePos() { return modelSourcePos; }
 
     @Override
     public double getSpeed() {
@@ -138,6 +170,7 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         // Function: client motion and rendering read the definition-authored speed, scale and lifetime at spawn.
+        builder.define(DATA_MODEL, new CompoundTag());
         builder.define(DATA_SPEED, 6.0F);
         builder.define(DATA_SCALE, 1.0F);
         builder.define(DATA_LIFETIME, 20 * 15);
@@ -150,7 +183,7 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
 
     @Override
     protected void startLifecycleFx(FX fx) {
-        var effect = new EntityEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
+        var effect = new ProjectileEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
         float scale = entityData.get(DATA_PROJECTILE_FX_SCALE);
         // Function: projectile-bound custom FX follows the entity and uses definition-authored transform offsets.
         effect.setScale(new Vector3f(scale, scale, scale));
@@ -163,8 +196,20 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
     }
 
     @Override
+    public java.util.List<com.kodu16.vsie.foundation.projectile.ProjectileFxSpec> photonEffects() {
+        // Custom FX transforms must survive loss of native entity tracking, not just its resource name.
+        String id = entityData.get(DATA_PROJECTILE_FX);
+        if (id == null || id.isBlank()) return super.photonEffects();
+        return java.util.List.of(new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(
+                CustomFxResources.toResourceLocation(id), entityData.get(DATA_PROJECTILE_FX_SCALE),
+                entityData.get(DATA_PROJECTILE_FX_ROT_X), entityData.get(DATA_PROJECTILE_FX_ROT_Y), entityData.get(DATA_PROJECTILE_FX_ROT_Z)));
+    }
+
+    @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
+        tag.put("CustomProjectileModel", configuredModel);
+        tag.putLong("CustomModelSourcePos", modelSourcePos.asLong());
         tag.putDouble("CustomSpeed", configuredSpeed);
         tag.putFloat("CustomScale", configuredScale);
         tag.putFloat("CustomDamage", configuredDamage);
@@ -180,6 +225,9 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        configuredModel = tag.getCompound("CustomProjectileModel");
+        modelSourcePos = net.minecraft.core.BlockPos.of(tag.getLong("CustomModelSourcePos"));
+        entityData.set(DATA_MODEL, configuredModel);
         if (tag.contains("CustomSpeed")) configuredSpeed = tag.getDouble("CustomSpeed");
         if (tag.contains("CustomScale")) configuredScale = tag.getFloat("CustomScale");
         if (tag.contains("CustomDamage")) configuredDamage = tag.getFloat("CustomDamage");

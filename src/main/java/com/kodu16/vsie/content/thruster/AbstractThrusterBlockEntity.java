@@ -6,6 +6,7 @@ import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.ryanhcode.sable.api.physics.mass.MassData;
 import dev.ryanhcode.sable.companion.math.JOMLConversion;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -200,54 +201,13 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
                 Vector3d thrusterWorldPos = subLevel.logicalPose().transformPosition(thrusterPosInShip, new Vector3d());
                 Vector3d relativePosWorld = thrusterWorldPos.sub(getCenterOfMassWorld(serverSubLevel), new Vector3d());
 
-                // Function: directionY is the installed thrust direction; flame/nozzle direction is opposite.
                 Vector3d thrustDirectionWorld = subLevel.logicalPose()
-                        .transformNormal(thrusterData.getDirectionY(), new Vector3d())
-                        .normalize();
-
-                Vector3d forceContribution = new Vector3d(thrustDirectionWorld);
-
-                Vector3d torqueFromThisThruster = new Vector3d(relativePosWorld).cross(thrustDirectionWorld);
-
-                double torqueLength = torqueFromThisThruster.length();
-                if (torqueLength > 1e-6) {
-                    torqueFromThisThruster.mul(1.0 / torqueLength);
-                } else {
-                    torqueFromThisThruster.set(0, 0, 0);
-                }
-
-
-                Vector3d desiredForce = thrusterData.getInputforce() != null ? thrusterData.getInputforce() : new Vector3d(0, 0, 0);
-                Vector3d desiredTorque = thrusterData.getInputtorque() != null ? thrusterData.getInputtorque() : new Vector3d(0, 0, 0);
-
-                double desiredForceLen = desiredForce.length();
-                double desiredTorqueLen = desiredTorque.length();
-
-                Vector3d normDesiredForce = desiredForceLen > 1e-6 ? new Vector3d(desiredForce).mul(-1.0 / desiredForceLen) : new Vector3d();
-                Vector3d normDesiredTorque = desiredTorqueLen > 1e-6 ? new Vector3d(desiredTorque).mul(1.0 / desiredTorqueLen) : new Vector3d();
-
-                double forceAlignment  = Math.max(0, forceContribution.dot(normDesiredForce));
-                double torqueAlignment = Math.max(0, torqueFromThisThruster.dot(normDesiredTorque));
-
-                double sameFacingThrust = thrusterData.getSameFacingMaxThrustSum();
-                double selfMaxThrust = getForceCoefficient();
-                double safeSameFacingThrust = Math.max(sameFacingThrust, selfMaxThrust);
-                double forceDemandRatio = desiredForceLen > 1e-6 ? Math.min(1.0, desiredForceLen / safeSameFacingThrust) : 0;
-                // Function: same-facing thrust already normalizes demand; do not divide each thruster's visual throttle by its share again.
-                double forceContributionWeighted = forceAlignment * forceDemandRatio;
-                // Function: a thruster with zero torque authority should not spend throttle on pure torque demand.
-                double torqueContributionWeighted = torqueAlignment * (getMaxThrust() > 1e-6 ? getTorqueCoefficient() / getMaxThrust() : 0.0);
-
-                double totalAlignment = forceContributionWeighted + torqueContributionWeighted;
-                //LogUtils.getLogger().warn("forcecontribution:"+forceContributionWeighted+"torque:"+torqueContributionWeighted);
-
-                double throttle = Math.max(0.0, Math.min(1.0, totalAlignment));
-
-                applyThrottleDemand(throttle);
-
-                /*LOGGER.warn("Thruster {}: transform={} throttle={} forceAlign={} torqueAlign={} | dir={} localdir={} force={} torque={} relPos={}",
-                        pos, Ship.getTransform(), throttle, forceAlignment, torqueAlignment,
-                        thrustDirectionWorld, thrusterData.getDirection(), normDesiredForce, normDesiredTorque, relativePosWorld);*/
+                        .transformNormal(thrusterData.getDirectionY(), new Vector3d()).normalize();
+                // Ordinary and enemy fixed thrusters share this exact force/lever-arm/torque calculation.
+                applyThrottleDemand(ThrusterVisualDemand.throttle(thrustDirectionWorld, relativePosWorld,
+                        thrusterData.getInputforce() == null ? new Vector3d() : thrusterData.getInputforce(),
+                        thrusterData.getInputtorque() == null ? new Vector3d() : thrusterData.getInputtorque(),
+                        getForceCoefficient(), getTorqueCoefficient(), thrusterData.getSameFacingMaxThrustSum()));
 
 
             }
@@ -288,18 +248,8 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
     }
 
     private float limitRaycastDistanceChange(float targetDistance) {
-        float safeTargetDistance = Math.max(0.0F, finiteOrDefault(targetDistance, 0.0F));
-        float safeCurrentDistance = Math.max(0.0F, finiteOrDefault(this.raycastDistance, 0.0F));
-        float maxStep = Math.max(0.0F, finiteOrDefault(
-                this.flameLengthChangeSpeedLimit,
-                DEFAULT_FLAME_LENGTH_CHANGE_SPEED_LIMIT
-        ));
-        float delta = safeTargetDistance - safeCurrentDistance;
-        if (Math.abs(delta) <= maxStep) {
-            return safeTargetDistance;
-        }
-        // Function: limit only rendered length; throttle and fuel cost still use this tick's demand.
-        return safeCurrentDistance + Math.signum(delta) * maxStep;
+        // Share the same length slew limit with enemy flames without changing throttle or fuel demand.
+        return ThrusterVisualDemand.flameLength(raycastDistance, targetDistance, flameLengthChangeSpeedLimit);
     }
 
     public abstract int fuelconsumptionperthrottle();
@@ -335,12 +285,16 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
             return;
         }
 
-        SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
-        Vec3 worldPos = ServerShipUtils.getBlockCenterWorld(subLevel, getBlockPos());
-        trailVertices.addLast(worldPos);
+        trailVertices.addLast(getTrailSampleWorldPosition());
         while (trailVertices.size() > TRAIL_MAX_VERTICES) {
             trailVertices.removeFirst();
         }
+    }
+
+    protected Vec3 getTrailSampleWorldPosition() {
+        // Concrete nozzles can move retained samples from the block center to their actual exhaust mouth.
+        SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+        return ServerShipUtils.getBlockCenterWorld(subLevel, getBlockPos());
     }
 
     public boolean shouldRenderTrail() {
@@ -370,6 +324,19 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
             return Vec3.ZERO;
         }
         return nozzleDirection.scale(getTrailOffsetLength());
+    }
+
+    public Vec3 getTrailRenderWorldPosition() {
+        Vec3 localCenter = Vec3.atCenterOf(getBlockPos());
+        Level level = getLevel();
+        if (level == null) {
+            return localCenter;
+        }
+        SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+        // Function: anchor the live trail head to Sable's interpolated render pose instead of its next logical tick.
+        return subLevel instanceof ClientSubLevel clientSubLevel
+                ? clientSubLevel.renderPose().transformPosition(localCenter)
+                : ServerShipUtils.getBlockCenterWorld(subLevel, getBlockPos());
     }
 
     public Vec3 getTrailWorldDirection() {
@@ -407,7 +374,9 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
         }
 
         SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
-        if (subLevel != null) {
+        if (subLevel instanceof ClientSubLevel clientSubLevel) {
+            clientSubLevel.renderPose().transformNormal(nozzleDirection);
+        } else if (subLevel != null) {
             subLevel.logicalPose().transformNormal(nozzleDirection);
         }
         return nozzleDirection;

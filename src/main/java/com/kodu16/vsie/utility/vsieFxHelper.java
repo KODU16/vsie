@@ -1,14 +1,19 @@
 package com.kodu16.vsie.utility;
 
 import com.kodu16.vsie.network.fx.FxBlockS2CPacket;
+import com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonTracerEffects;
+import com.kodu16.vsie.content.misc.enemy_cannon.client.EnemyCannonTrailExecutor;
 import com.kodu16.vsie.network.fx.FxEntityS2CPacket;
 import com.kodu16.vsie.network.fx.FxPositionS2CPacket;
 import com.kodu16.vsie.content.aeroie_custom.CustomFxResources;
-import com.lowdragmc.photon.client.fx.BlockEffectExecutor;
+import com.kodu16.vsie.foundation.client.AeroIEEffectVisibility;
+import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
+import com.kodu16.vsie.foundation.client.WorldPositionEffectExecutor;
+import com.kodu16.vsie.foundation.client.WorldBlockEffectExecutor;
+import net.minecraft.world.phys.Vec3;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
 import com.lowdragmc.photon.client.fx.FX;
 import com.lowdragmc.photon.client.fx.FXHelper;
-import com.lowdragmc.photon.client.gameobject.IFXObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.nbt.NbtAccounter;
@@ -16,12 +21,10 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 import java.util.Optional;
 import java.util.function.Function;
@@ -61,7 +64,11 @@ public final class vsieFxHelper {
                 }
                 FX fx = resolveFx(triggerPacket.getFx());
                 if (fx != null) {
-                    var effect = new EntityEffectExecutor(fx, level, entity, EntityEffectExecutor.AutoRotate.NONE);
+                    // All AeroIE-triggered FX remain visible, including externally supplied custom resources.
+                    // Tune enemy trail lifetime per shell without mutating the shared Photon asset.
+                    var effect = AeroIEEffectVisibility.mark(EnemyCannonTracerEffects.TRAIL.equals(triggerPacket.getFx())
+                            ? new EnemyCannonTrailExecutor(fx, level, entity)
+                            : new ProjectileEffectExecutor(fx, level, entity, EntityEffectExecutor.AutoRotate.NONE));
                     // Function: entity FX can be attached away from the entity origin for large ship-scale effects.
                     effect.setOffset(triggerPacket.getOffset());
                     effect.setScale(triggerPacket.getScale());
@@ -99,7 +106,8 @@ public final class vsieFxHelper {
             BlockPos pos = triggerPacket.getBlockPos();
             FX fx = resolveFx(triggerPacket.getFx());
             if (fx != null) {
-                var effect = new BlockEffectExecutor(fx, level, pos);
+                // DeepSpace does not keep ordinary air chunks loaded; only a confirmed owner change ends this FX.
+                var effect = AeroIEEffectVisibility.mark(new WorldBlockEffectExecutor(fx, level, pos));
                 effect.setForcedDeath(triggerPacket.isForceDead());
                 effect.start();
             }
@@ -110,61 +118,25 @@ public final class vsieFxHelper {
     public static void clientTriggerPositionEffectFx(FxPositionS2CPacket triggerPacket) {
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null) {
+            // Shield ripples use batched texture quads; do not also create the old Photon particles.
+            if (com.kodu16.vsie.content.shield.client.ShieldHitEffects.ID.equals(triggerPacket.getFx())) {
+                com.kodu16.vsie.content.shield.client.ShieldHitEffects.play(level, triggerPacket);
+                return;
+            }
             FX fx = resolveFx(triggerPacket.getFx());
             if (fx != null) {
-                BlockPos blockPos = BlockPos.containing(triggerPacket.getX(), triggerPacket.getY(), triggerPacket.getZ());
-                Vector3f velocity = new Vector3f(
-                        (float) triggerPacket.getVelocityX(),
-                        (float) triggerPacket.getVelocityY(),
-                        (float) triggerPacket.getVelocityZ()
-                );
-                var effect = new MovingBlockEffectExecutor(fx, level, blockPos, velocity);
-                // BlockEffectExecutor adds 0.5 to offsets, so subtract it to preserve exact world coordinates.
-                effect.setOffset(new Vector3f(
-                        (float) (triggerPacket.getX() - blockPos.getX() - 0.5D),
-                        (float) (triggerPacket.getY() - blockPos.getY() - 0.5D),
-                        (float) (triggerPacket.getZ() - blockPos.getZ() - 0.5D)
-                ));
+                // A position FX is independent of both terrain chunk residency and block state.
+                var effect = AeroIEEffectVisibility.mark(new WorldPositionEffectExecutor(fx,level,
+                        new Vec3(triggerPacket.getX(),triggerPacket.getY(),triggerPacket.getZ()),
+                        new Vec3(triggerPacket.getVelocityX(),triggerPacket.getVelocityY(),triggerPacket.getVelocityZ())));
                 effect.setRotation(new Quaternionf(triggerPacket.getRotation()));
                 effect.setScale(triggerPacket.getScale());
                 effect.setForcedDeath(triggerPacket.isForceDead());
                 // Function: Photon normally gates duplicate block FX; selected effects can opt into overlap.
                 effect.setAllowMulti(triggerPacket.isAllowMulti());
-                effect.setCheckState(false);
                 effect.start();
             }
         }
     }
 
-    private static class MovingBlockEffectExecutor extends BlockEffectExecutor {
-        private static final float TICKS_PER_SECOND = 20.0F;
-        private final Vector3f velocityPerTick;
-        private final Vector3f basePosition = new Vector3f();
-        private int ageTicks;
-
-        private MovingBlockEffectExecutor(FX fx, Level level, BlockPos pos, Vector3f velocityPerSecond) {
-            super(fx, level, pos);
-            this.velocityPerTick = new Vector3f(velocityPerSecond).div(TICKS_PER_SECOND);
-        }
-
-        @Override
-        public void start() {
-            super.start();
-            this.basePosition.set(
-                    pos.getX() + 0.5F + offset.x,
-                    pos.getY() + 0.5F + offset.y,
-                    pos.getZ() + 0.5F + offset.z
-            );
-        }
-
-        @Override
-        public void updateFXObjectTick(IFXObject fxObject) {
-            super.updateFXObjectTick(fxObject);
-            if (runtime != null && fxObject == runtime.root) {
-                ageTicks++;
-                // Keep position FX moving with the server supplied sublevel linear velocity.
-                fxObject.updatePos(new Vector3f(basePosition).fma(ageTicks, velocityPerTick));
-            }
-        }
-    }
 }

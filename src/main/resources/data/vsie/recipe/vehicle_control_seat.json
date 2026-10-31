@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "vsie:control_seat"
+    },
+    {
+      "item": "create:large_cogwheel"
+    },
+    {
+      "item": "minecraft:iron_bars"
+    }
+  ],
+  "result": {
+    "id": "vsie:vehicle_control_seat",
+    "count": 1
+  }
+}

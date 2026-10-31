@@ -15,12 +15,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.nio.file.attribute.FileTime;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 
 /** Loads saved custom-device GeckoLib geo files from AeroIE device folders into GeckoLib's model cache. */
 public final class CustomDeviceGeoResources {
     public static final String NAMESPACE = "aeroie_custom";
     private static final String RESOURCE_PREFIX = "geo/custom_device/";
     private static final long MAX_GEO_BYTES = 2L * 1024L * 1024L;
+    private static final Map<ResourceLocation, FileTime> MODIFIED = new HashMap<>();
 
     private CustomDeviceGeoResources() {
     }
@@ -39,24 +43,35 @@ public final class CustomDeviceGeoResources {
             return false;
         }
         ResourceLocation location = toResourceLocation(deviceType, normalized);
-        if (GeckoLibCache.getBakedModels().containsKey(location)) {
-            return true;
-        }
         try {
-            BakedGeoModel model = readModel(CustomDeviceStorage.resolveResource(deviceType, normalized));
+            Path path = CustomDeviceStorage.resolveResource(deviceType, normalized);
+            FileTime modified = Files.getLastModifiedTime(path);
+            if (modified.equals(MODIFIED.get(location)) && GeckoLibCache.getBakedModels().containsKey(location)) return true;
+            BakedGeoModel model = readModel(path, normalized.startsWith("geckolib/"), deviceType);
             cacheModel(location, model);
+            MODIFIED.put(location, modified);
             return true;
         } catch (Exception ignored) {
             return false;
         }
     }
 
-    private static BakedGeoModel readModel(Path path) throws IOException {
+    private static BakedGeoModel readModel(Path path, boolean nativeAsset, String deviceType) throws IOException {
         if (!Files.isRegularFile(path) || Files.size(path) > MAX_GEO_BYTES) {
             throw new IOException("Missing or oversized custom GeckoLib model file");
         }
-        Model model = KeyFramesAdapter.GEO_GSON.fromJson(
-                Files.readString(path, StandardCharsets.UTF_8), Model.class);
+        // Apply the same attachment aliases and synthetic root used by the import contract.
+        Model model;
+        if (nativeAsset) {
+            JsonObject document = new JsonObject();
+            document.addProperty("format_version", "1.12.0");
+            JsonArray geometries = new JsonArray();
+            geometries.add(CustomGeckoAsset.readGeometry(path, !"decoration".equals(deviceType)));
+            document.add("minecraft:geometry", geometries);
+            model = KeyFramesAdapter.GEO_GSON.fromJson(document, Model.class);
+        } else {
+            model = KeyFramesAdapter.GEO_GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), Model.class);
+        }
         return BakedModelFactory.getForNamespace(NAMESPACE).constructGeoModel(GeometryTree.fromModel(model));
     }
 

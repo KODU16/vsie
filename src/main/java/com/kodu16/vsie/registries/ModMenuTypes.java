@@ -10,6 +10,7 @@ import com.kodu16.vsie.content.controlseat.gui.ControlSeatWarpContainerMenu;
 import com.kodu16.vsie.content.misc.electromagnet_rail.structure.core.ElectroMagnetRailCoreBlockEntity;
 import com.kodu16.vsie.content.misc.electromagnet_rail.structure.core.ElectroMagnetRailCoreContainerMenu;
 import com.kodu16.vsie.content.misc.enemy_core.EnemyCoreBlockEntity;
+import com.kodu16.vsie.content.misc.enemy_core.EnemyAiData;
 import com.kodu16.vsie.content.misc.enemy_core.EnemyCoreContainerMenu;
 import com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonBlockEntity;
 import com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonContainerMenu;
@@ -36,6 +37,11 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public class ModMenuTypes {
     // 功能：在 NeoForge 1.21.1 中使用 Registries.MENU + DeferredHolder 注册菜单类型。
     public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, vsie.ID);
+
+    // Catalog entries arrive as individual server packets after the position-only menu opens.
+    public static final DeferredHolder<MenuType<?>, MenuType<com.kodu16.vsie.content.aeroie_custom.crafting.CustomCraftingMenu>> CUSTOM_CRAFTING_MENU =
+            MENUS.register("custom_crafting_menu", () -> IMenuTypeExtension.create((id, inventory, data) ->
+                    new com.kodu16.vsie.content.aeroie_custom.crafting.CustomCraftingMenu(id, inventory, data.readBlockPos(), java.util.List.of())));
 
     // 功能：使用 IMenuTypeExtension#create 注册带额外同步数据（BlockPos）的菜单工厂。
     public static final DeferredHolder<MenuType<?>, MenuType<TurretContainerMenu>> TURRET_MENU = MENUS.register("turret_menu",
@@ -110,9 +116,25 @@ public class ModMenuTypes {
                 String ally = data.readUtf(EnemyCoreBlockEntity.MAX_PATTERN_LENGTH);
                 double radius = data.readDouble();
                 double speed = data.readDouble();
+                // Match the core's opening payload: normal speed, pursuit maximum, then acceleration.
+                double maxSpeed = data.readDouble();
+                double acceleration = data.readDouble();
+                int maxThrusters = data.readVarInt();
+                int boundThrusters = data.readVarInt();
+                var ai = EnemyAiData.read(data.readNbt());
+                double energy = data.readDouble();
+                // Real slot contents arrive through vanilla menu synchronization.
+                double[] chances = new double[8];
+                for (int i = 0; i < chances.length; i++) chances[i] = data.readDouble();
                 // Function: carry all editable settings in the opening payload for an exact client snapshot.
-                return new EnemyCoreContainerMenu(windowId, inventory, pos, enemy, ally, radius, speed);
+                return new EnemyCoreContainerMenu(windowId, inventory, pos, enemy, ally, radius, speed, maxSpeed, acceleration, maxThrusters, boundThrusters, ai, energy, new net.neoforged.neoforge.items.ItemStackHandler(8), chances);
             }));
+
+    // Trail length is an opening snapshot, independent of client block-entity arrival order.
+    public static final DeferredHolder<MenuType<?>, MenuType<com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterContainerMenu>> ENEMY_THRUSTER_MENU = MENUS.register("enemy_thruster_menu",
+            () -> IMenuTypeExtension.create((id, inventory, data) ->
+                    new com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterContainerMenu(id, inventory,
+                            data.readBlockPos(), data.readDouble())));
 
     public static final DeferredHolder<MenuType<?>, MenuType<EnemyCannonContainerMenu>> ENEMY_CANNON_MENU = MENUS.register("enemy_cannon_menu",
             () -> IMenuTypeExtension.create((windowId, inventory, data) -> {
@@ -121,7 +143,7 @@ public class ModMenuTypes {
                 int cooldownTicks = data.readVarInt();
                 EnemyCannonBlockEntity cannon = (EnemyCannonBlockEntity) inventory.player.level().getBlockEntity(pos);
                 // Function: slot contents use menu synchronization; only numeric fields need the opening payload.
-                return new EnemyCannonContainerMenu(windowId, inventory, cannon, chargeCount, cooldownTicks);
+                return new EnemyCannonContainerMenu(windowId, inventory, cannon, chargeCount, cooldownTicks, data.readDouble(), data.readVarInt());
             }));
 
     public static final DeferredHolder<MenuType<?>, MenuType<EnemyAutocannonContainerMenu>> ENEMY_AUTOCANNON_MENU = MENUS.register("enemy_autocannon_menu",
@@ -133,7 +155,7 @@ public class ModMenuTypes {
                 EnemyAutocannonBlockEntity autocannon =
                         (EnemyAutocannonBlockEntity) inventory.player.level().getBlockEntity(pos);
                 return new EnemyAutocannonContainerMenu(
-                        windowId, inventory, autocannon, spreadAngle, shotInterval, burstShots
+                        windowId, inventory, autocannon, spreadAngle, shotInterval, burstShots, data.readDouble(), data.readVarInt()
                 );
             }));
 }

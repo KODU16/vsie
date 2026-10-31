@@ -23,7 +23,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
-import org.joml.Vector3d;
 import org.joml.Vector3f;
 import rbasamoyai.ritchiesprojectilelib.effects.screen_shake.ScreenShakeEffect;
 import rbasamoyai.ritchiesprojectilelib.network.ClientboundShakeScreenPacket;
@@ -59,8 +58,8 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
     private static final RawAnimation SHOOT_ANIMATION = RawAnimation.begin().then("shoot", Animation.LoopType.PLAY_ONCE);
 
-    private final Vec3[] pendingFirepoints = new Vec3[SALVO_SHOT_COUNT];
-    private Vec3 pendingFireDirection = Vec3.ZERO;
+    // Store barrel order only; world-space muzzle positions change as the containing ship moves.
+    private final double[] pendingSideOffsets = new double[SALVO_SHOT_COUNT];
     private int pendingShotIndex = SALVO_SHOT_COUNT;
     private int pendingShotDelay = 0;
 
@@ -76,8 +75,15 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
     }
 
     @Override
-    public Vec3 getShootLocation(Vec3 vec, List<Vector3d> preV, Level lv, Vec3 pos)  {
-        return vec;
+    protected double getProjectileSpeedBlocksPerTick() {
+        // Heavy automatic tracking uses the same speed as the shells in its queued salvo.
+        return HeavyElectroMagnetBulletEntity.SPEED;
+    }
+
+    @Override
+    protected double getProjectileLaunchOffsetBlocks() {
+        // The electromagnetic shell starts just ahead of its barrel, not at the aim pivot.
+        return getcannonlength() + PROJECTILE_MUZZLE_FORWARD_OFFSET;
     }
 
     @Override
@@ -162,10 +168,7 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
             return;
         }
 
-        fireDirection = fireDirection.normalize();
-        Vec3 centerFirepoint = currentworldpos.add(fireDirection.scale(getcannonlength()));
-        Vec3 sideDirection = getSideFirepointDirection(fireDirection);
-        queueAnimationOrderedSalvo(centerFirepoint, sideDirection, fireDirection);
+        queueAnimationOrderedSalvo();
     }
 
     private void queueSalvoAlongCurrentBarrel(Vec3 fallbackTarget) {
@@ -183,21 +186,15 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
             return;
         }
 
-        fireDirection = fireDirection.normalize();
-        Vec3 centerFirepoint = currentworldpos.add(fireDirection.scale(getcannonlength()));
-        Vec3 sideDirection = getSideFirepointDirection(fireDirection);
-        queueAnimationOrderedSalvo(centerFirepoint, sideDirection, fireDirection);
+        queueAnimationOrderedSalvo();
     }
 
-    private void queueAnimationOrderedSalvo(Vec3 centerFirepoint, Vec3 rightDirection, Vec3 fireDirection) {
+    private void queueAnimationOrderedSalvo() {
         boolean reverseOrder = shouldReverseSalvoOrderForYaw();
-        Vec3 firstSide = reverseOrder ? rightDirection : rightDirection.scale(-1.0D);
-        Vec3 thirdSide = firstSide.scale(-1.0D);
         // Function: yaw 0-90 and 270-360 visually mirror left/right, so compensate to keep animation order stable.
-        pendingFirepoints[0] = centerFirepoint.add(firstSide.scale(SIDE_FIREPOINT_OFFSET));
-        pendingFirepoints[1] = centerFirepoint;
-        pendingFirepoints[2] = centerFirepoint.add(thirdSide.scale(SIDE_FIREPOINT_OFFSET));
-        pendingFireDirection = fireDirection;
+        pendingSideOffsets[0] = reverseOrder ? SIDE_FIREPOINT_OFFSET : -SIDE_FIREPOINT_OFFSET;
+        pendingSideOffsets[1] = 0;
+        pendingSideOffsets[2] = -pendingSideOffsets[0];
         pendingShotIndex = 0;
         pendingShotDelay = 0;
     }
@@ -256,8 +253,16 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
             return;
         }
 
-        Vec3 firepoint = pendingFirepoints[pendingShotIndex];
-        if (!spawnHeavyElectroMagnetBullet(firepoint, pendingFireDirection)) {
+        // Resolve each shot against the current ship pose, while retaining the queued animation order.
+        Vec3 fireDirection = getCurrentBarrelDirectionWorld();
+        if (fireDirection == null || fireDirection.lengthSqr() < 1.0E-6D) {
+            clearPendingSalvo();
+            return;
+        }
+        fireDirection = fireDirection.normalize();
+        Vec3 firepoint = currentworldpos.add(fireDirection.scale(getcannonlength()))
+                .add(getSideFirepointDirection(fireDirection).scale(pendingSideOffsets[pendingShotIndex]));
+        if (!spawnHeavyElectroMagnetBullet(firepoint, fireDirection)) {
             clearPendingSalvo();
             return;
         }
@@ -266,8 +271,8 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
             triggerAnim("controller", "shoot");
         }
         playBarrelFireSound(firepoint);
-        playArcSparkFx(firepoint, pendingFireDirection);
-        spawnBarrelMuzzleSmoke(firepoint, pendingFireDirection);
+        playArcSparkFx(firepoint, fireDirection);
+        spawnBarrelMuzzleSmoke(firepoint, fireDirection);
         shakeScreenAtFirepoint(firepoint);
         pendingShotIndex++;
         pendingShotDelay = SALVO_INTERVAL_TICKS;
@@ -293,7 +298,8 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
         bullet.setLaunchSubLevel(ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos()));
         bullet.setPreciseLaunchVelocity(normalizedDirection);
         bullet.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        return level.addFreshEntity(bullet);
+        // Preserve firing success while bypassing native projectile lifecycle/tracking.
+        return com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(bullet);
     }
 
     private void playArcSparkFx(Vec3 firepoint, Vec3 direction) {
@@ -423,10 +429,7 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
     }
 
     private void clearPendingSalvo() {
-        for (int i = 0; i < pendingFirepoints.length; i++) {
-            pendingFirepoints[i] = null;
-        }
-        pendingFireDirection = Vec3.ZERO;
+        java.util.Arrays.fill(pendingSideOffsets, 0);
         pendingShotIndex = SALVO_SHOT_COUNT;
         pendingShotDelay = 0;
     }

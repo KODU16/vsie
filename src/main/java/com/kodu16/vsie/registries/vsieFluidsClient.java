@@ -31,8 +31,13 @@ public class vsieFluidsClient {
     }
 
     public static Supplier<FluidTypeFactory> getE710TypeFactory() {
-        // 功能：E-710 使用深紫黑色液体与雾效，区别于普通推进燃料。
-        return () -> SolidRenderedPlaceableFluidType.create(0x120018, () -> 1.0f / 5.0f, 0xff16001f);
+        // Authored E-710 colors come from its animated texture, not an extra water tint.
+        return () -> SolidRenderedPlaceableFluidType.createTextured(0x120018, () -> 1.0f / 5.0f);
+    }
+
+    public static Supplier<FluidTypeFactory> getIceCreamTypeFactory(boolean frozen) {
+        return () -> SolidRenderedPlaceableFluidType.createTextured(frozen ? 0xF4E4D2 : 0xE8DECC,
+                () -> 1.0f / 4.0f, frozen ? 255 : 230);
     }
 
     public static Supplier<FluidTypeFactory> getChargedParticlesFuelTypeFactory() {
@@ -44,7 +49,8 @@ public class vsieFluidsClient {
         return () -> RenderType.translucent();
     }
 
-    public static abstract class TintedFluidType extends FluidType {
+    // The shared base also preserves flavor names and components on the client.
+    public static abstract class TintedFluidType extends com.kodu16.vsie.content.fluid.IceCreamFluidType {
         private ResourceLocation stillTexture;
         private ResourceLocation flowingTexture;
 
@@ -117,6 +123,7 @@ public class vsieFluidsClient {
         private Vector3f fogColor;
         private Supplier<Float> fogDistance;
         private int tintColor;
+        private int opacity = 255;
 
         public static FluidTypeFactory create(int fogColor, Supplier<Float> fogDistance, int tintColor) {
             return (p, s, f) -> {
@@ -130,19 +137,46 @@ public class vsieFluidsClient {
             };
         }
 
+        // Unlike the old tinted water fuels, custom fluids honor the textures passed by Registrate.
+        public static FluidTypeFactory createTextured(int fogColor, Supplier<Float> fogDistance) {
+            return createTextured(fogColor, fogDistance, 255);
+        }
+
+        // 230/255 rounds the requested 90% opacity to the nearest 8-bit alpha.
+        public static FluidTypeFactory createTextured(int fogColor, Supplier<Float> fogDistance, int opacity) {
+            return (properties, still, flowing) -> {
+                SolidRenderedPlaceableFluidType type = new SolidRenderedPlaceableFluidType(properties, still, flowing);
+                type.fogColor = new Color(fogColor, false).asVectorF();
+                type.fogDistance = fogDistance;
+                type.tintColor = 0xFFFFFFFF;
+                type.opacity = opacity;
+                return type;
+            };
+        }
+
         private SolidRenderedPlaceableFluidType(Properties properties, ResourceLocation stillTexture, ResourceLocation flowingTexture) {
             super(properties, stillTexture, flowingTexture);
         }
 
         @Override
         protected int getTintColor(FluidStack stack) {
-            return tintColor;
+            var ingredient = stack.get(com.kodu16.vsie.content.fluid.IceCreamFlavor.INGREDIENT.get());
+            if (ingredient != null && com.kodu16.vsie.content.fluid.IceCreamFlavor.isIceCream(stack))
+                return withOpacity(com.kodu16.vsie.content.fluid.IceCreamFlavorColors.get(ingredient));
+            return withOpacity(tintColor);
         }
 
         @Override
         public int getTintColor(FluidState state, BlockAndTintGetter world, BlockPos pos) {
-            return tintColor;
+            if (!(state.createLegacyBlock().getBlock() instanceof com.kodu16.vsie.content.fluid.IceCreamLiquidBlock))
+                return withOpacity(tintColor);
+            // World fluid meshes use cell data; FluidState cannot carry stack components itself.
+            var ingredient = com.kodu16.vsie.content.fluid.IceCreamLiquidBlockEntity.ingredientAt(world, pos);
+            return withOpacity(ingredient == null ? tintColor
+                    : com.kodu16.vsie.content.fluid.IceCreamFlavorColors.get(ingredient));
         }
+
+        private int withOpacity(int color) { return (color & 0xFFFFFF) | (opacity << 24); }
 
         @Override
         protected Vector3f getCustomFogColor() {

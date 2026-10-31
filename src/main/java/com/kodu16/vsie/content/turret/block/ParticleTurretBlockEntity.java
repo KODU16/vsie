@@ -12,7 +12,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3d;
 import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
 import software.bernie.geckolib.animation.AnimatableManager;
 import software.bernie.geckolib.animation.Animation;
@@ -36,8 +35,15 @@ public class ParticleTurretBlockEntity extends AbstractTurretBlockEntity {
     }
 
     @Override
-    public Vec3 getShootLocation(Vec3 vec, List<Vector3d> preV, Level lv, Vec3 pos) {
-        return vec;
+    protected double getProjectileSpeedBlocksPerTick() {
+        // Keep lead calculations tied to the actual projectile rather than a duplicated speed.
+        return ParticleBulletEntity.SPEED;
+    }
+
+    @Override
+    protected double getProjectileLaunchOffsetBlocks() {
+        // Particle shells start behind the muzzle; include that travel in the lead calculation.
+        return getcannonlength() - ParticleBulletEntity.MUZZLE_SPAWN_BACK_OFFSET;
     }
 
     @Override
@@ -100,8 +106,9 @@ public class ParticleTurretBlockEntity extends AbstractTurretBlockEntity {
             return;
         }
 
-        Vec3 direction = targetPos.subtract(firepoint);
-        if (direction.lengthSqr() < 1.0E-6D) {
+        // A shell cannot steer from its muzzle toward the target after leaving the current barrel.
+        Vec3 direction = getCurrentBarrelDirectionWorld();
+        if (direction == null || direction.lengthSqr() < 1.0E-6D) {
             return;
         }
         triggerAnim("controller", "shoot");
@@ -113,7 +120,8 @@ public class ParticleTurretBlockEntity extends AbstractTurretBlockEntity {
         // Function: ship shots reuse particle bullets but enable block-breaking impact behavior.
         bullet.setExplodesOnBlockHit(explodesOnBlockHit);
         bullet.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        level.addFreshEntity(bullet);
+        // Lightweight flight owns this template's remaining lifetime and FX.
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(bullet);
     }
 
     @Override

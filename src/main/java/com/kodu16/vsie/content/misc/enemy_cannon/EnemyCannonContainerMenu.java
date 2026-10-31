@@ -14,6 +14,11 @@ import net.neoforged.neoforge.items.SlotItemHandler;
 public class EnemyCannonContainerMenu extends AbstractContainerMenu {
     private static final int CANNON_SLOT_COUNT = 1;
     private final BlockPos blockPosition;
+    // Opening payloads carry server values independently of client block-entity arrival order.
+    private final double projectileSpeed;
+    private final int projectileLifetimeTicks;
+    public double getProjectileSpeed() { return projectileSpeed; }
+    public int getProjectileLifetimeTicks() { return projectileLifetimeTicks; }
     private final int chargeCount;
     private final int cooldownTicks;
 
@@ -22,9 +27,12 @@ public class EnemyCannonContainerMenu extends AbstractContainerMenu {
             Inventory playerInventory,
             EnemyCannonBlockEntity cannon,
             int chargeCount,
-            int cooldownTicks
+            int cooldownTicks,
+            double projectileSpeed, int projectileLifetimeTicks
     ) {
         super(ModMenuTypes.ENEMY_CANNON_MENU.get(), id);
+        this.projectileSpeed = projectileSpeed;
+        this.projectileLifetimeTicks = projectileLifetimeTicks;
         this.blockPosition = cannon.getBlockPos();
         this.chargeCount = chargeCount;
         this.cooldownTicks = cooldownTicks;
@@ -37,11 +45,11 @@ public class EnemyCannonContainerMenu extends AbstractContainerMenu {
         // Function: retain the standard inventory layout so normal slot packets handle the projectile item.
         for (int row = 0; row < 3; row++) {
             for (int column = 0; column < 9; column++) {
-                addSlot(new Slot(inventory, 9 + column + row * 9, 8 + column * 18, 98 + row * 18));
+                addSlot(new Slot(inventory, 9 + column + row * 9, 44 + column * 18, 142 + row * 18));
             }
         }
         for (int column = 0; column < 9; column++) {
-            addSlot(new Slot(inventory, column, 8 + column * 18, 156));
+            addSlot(new Slot(inventory, column, 44 + column * 18, 200));
         }
     }
 

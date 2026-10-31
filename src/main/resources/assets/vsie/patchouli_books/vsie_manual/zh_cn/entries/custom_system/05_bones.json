@@ -1,0 +1,23 @@
+{
+  "name": "05 · 骨骼组、发射点与默认朝向",
+  "icon": "minecraft:target",
+  "category": "vsie:custom_system",
+  "sortnum": 5,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "父骨骼组与子骨骼组",
+      "text": "子骨骼组继承父骨骼组的位置、旋转和缩放。AeroIE对炮塔/武器的骨骼组父子关系都有要求，以炮塔为例，底座骨骼必须放在 root组 下，水平转动部件必须放在 turret组 下，随炮管俯仰的部件放在 cannon组 下。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "开火点和尾焰发出点",
+      "text": "武器和炮塔都有开火点，也即子弹/激光的射出位置、推进器有尾焰点，也即尾焰附着的位置，可以使用添加/删除点按钮管理。点仅可以调整位置。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "默认方向",
+      "text": "炮塔/武器为局部 +Z；从外部导入的原生 GeckoLib 为局部 -Z，在编辑器界面用箭头标明，炮塔/武器的炮管必须水平且精确朝向此朝向，否则识别会错误"
+    }
+  ]
+}

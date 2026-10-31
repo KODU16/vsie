@@ -38,7 +38,9 @@ public final class RegionExportSelectionRenderer {
             return;
         }
         ItemStack stack = heldTool(MC.player);
-        if (!stack.is(vsieItems.REGION_OBJ_EXPORT_TOOL.get()) || RegionExportSelection.subLevelId(stack).isPresent()) {
+        boolean localTool = stack.is(vsieItems.WORLD_OBJ_TOOL.get());
+        if ((!stack.is(vsieItems.REGION_OBJ_EXPORT_TOOL.get()) && !localTool)
+                || (!localTool && RegionExportSelection.subLevelId(stack).isPresent())) {
             return;
         }
         Vec3 camera = MC.gameRenderer.getMainCamera().getPosition();
@@ -51,12 +53,17 @@ public final class RegionExportSelectionRenderer {
         if (bounds == null || RegionExportSelection.dimension(stack).filter(MC.level.dimension().location()::equals).isEmpty()) {
             return;
         }
-        if (Sable.HELPER.getContaining(MC.level, bounds.min) != null
-                || Sable.HELPER.getContaining(MC.level, bounds.max) != null) {
+        if (!localTool && (Sable.HELPER.getContaining(MC.level, bounds.min) != null
+                || Sable.HELPER.getContaining(MC.level, bounds.max) != null)) {
             return;
         }
         Vec3[] relativeCorners = worldCorners(bounds).clone();
+        var ship = Sable.HELPER.getContaining(MC.level, bounds.min);
         for (int index = 0; index < relativeCorners.length; index++) {
+            // The wire box must follow a moving ship while stored selection corners stay plot-local.
+            if (ship instanceof dev.ryanhcode.sable.sublevel.ClientSubLevel clientShip)
+                relativeCorners[index] = clientShip.renderPose().transformPosition(relativeCorners[index]);
+            else if (ship != null) relativeCorners[index] = ship.logicalPose().transformPosition(relativeCorners[index]);
             relativeCorners[index] = relativeCorners[index].subtract(camera);
         }
         RenderSystem.disableDepthTest();
@@ -86,7 +93,7 @@ public final class RegionExportSelectionRenderer {
     }
 
     private static ItemStack heldTool(Player player) {
-        return player.getMainHandItem().is(vsieItems.REGION_OBJ_EXPORT_TOOL.get())
+        return player.getMainHandItem().is(vsieItems.REGION_OBJ_EXPORT_TOOL.get()) || player.getMainHandItem().is(vsieItems.WORLD_OBJ_TOOL.get())
                 ? player.getMainHandItem()
                 : player.getOffhandItem();
     }

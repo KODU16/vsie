@@ -29,5 +29,8 @@ public class ElectroMagnetRailCoreGeoRenderer extends AlwaysRenderGeoBlockRender
                 poseStack.mulPose(Axis.YP.rotationDegrees(90));
             }
         }
+        // Reverse the authored model around Y and enlarge it about the block's base centre.
+        poseStack.mulPose(Axis.YP.rotationDegrees(180));
+        poseStack.scale(3.0f, 3.0f, 3.0f);
     }
 }

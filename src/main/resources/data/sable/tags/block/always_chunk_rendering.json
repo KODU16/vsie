@@ -1,0 +1,4 @@
+{
+  "replace": false,
+  "values": ["vsie:control_seat", "vsie:vehicle_control_seat", "vsie:enemy_core"]
+}

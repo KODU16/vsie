@@ -5,7 +5,7 @@ import com.kodu16.vsie.content.controlseat.entity.ControlSeatMountEntity;
 import com.kodu16.vsie.content.controlseat.functions.ScanNearByShips;
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.foundation.Vec;
-import com.mojang.logging.LogUtils;
+import com.kodu16.vsie.content.thruster.ThrusterDemandUnits;
 import com.kodu16.vsie.network.controlseat.S2C.ControlSeatInputS2CPacket;
 import com.kodu16.vsie.network.controlseat.S2C.ControlSeatS2CPacket;
 import com.kodu16.vsie.network.controlseat.S2C.ControlSeatStatusS2CPacket;
@@ -24,7 +24,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import org.joml.Vector3d;
 import com.kodu16.vsie.registries.ModNetworking;
 
@@ -86,8 +85,6 @@ public class ServerShipHandler {
     private long lastSendStatusMs = 0;
     private long lastSendInputMs = 0;
     private long lastScanShipsMs = 0;
-    private long lastForceDiagMs = 0;
-    private String lastForceDiag = "";
     private volatile Vec3 worldXDirection;
     private volatile Vec3 worldYDirection;
     private volatile Vec3 worldZDirection;
@@ -153,8 +150,7 @@ public class ServerShipHandler {
                         data.isantigravityon, data.isAutoLevelOn,
                         data.isWarpPreparing, data.hasPendingWarpTeleport, data.warpTargetName,
                         data.warpAlignmentControlX, data.warpAlignmentControlY,
-                        data.activeWeaponHudInfos);
-                //LogUtils.getLogger().warn("shieldtotal:"+data.totalshield+"avalible:"+data.avalibleshield);
+                        data.activeWeaponHudInfos,data.coupling.modes());
                 ModNetworking.sendToPlayer(packetstatus, (ServerPlayer) data.getPlayer());
             }
 
@@ -211,6 +207,7 @@ public class ServerShipHandler {
         );
     }
 
+    // Physics updates intentionally do not build or emit per-substep diagnostic messages.
     public void applyForceAndTorque(ServerSubLevel subLevel, BlockPos pos, double timeStep) {
         WarpUtils.processPendingWarpTeleport(data, subLevel);
         boolean hasControlAxes = data.getDirectionForward() != null && data.getDirectionUp() != null && data.getDirectionRight() != null;
@@ -218,31 +215,31 @@ public class ServerShipHandler {
         Player player = data.getPlayer();
         boolean controlling = true;
         if (player == null || !player.isAlive() || player.isRemoved()) {
-            data.clearSeatOccupantState();
-            clearManualControlInput();
+            if (!data.isExternalPassengerRestorePending()) {
+                data.clearSeatOccupantState();
+                clearManualControlInput();
+            }
             controlling = false;
-            logForceDiagnostic("no_player", subLevel, null, hasControlAxes);
         }
         Entity vehicle = null;
         if (player != null) {
             vehicle = player.getVehicle();
         }
         if (!(vehicle instanceof ControlSeatMountEntity)) {
-            data.clearSeatOccupantState();
-            clearManualControlInput();
+            if (!data.isExternalPassengerRestorePending()) {
+                data.clearSeatOccupantState();
+                clearManualControlInput();
+            }
             controlling = false;
-            logForceDiagnostic("not_riding_mount", subLevel, null, hasControlAxes);
         }
         if (controlling && !hasControlAxes) {
             resetControlInput();
-            logForceDiagnostic("no_control_axes", subLevel, null, true);
             return;
         }
 
         MassData massData = subLevel.getMassTracker();
         if (massData == null || massData.isInvalid()) {
             resetControlInput();
-            logForceDiagnostic("invalid_mass", subLevel, massData, hasControlAxes);
             return;
         }
         double rawMass = massData.getMass();
@@ -250,7 +247,6 @@ public class ServerShipHandler {
         double rawAverageInertia = averageInertia(momentOfInertia);
         if (!isUsableMassProperties(rawMass, momentOfInertia, rawAverageInertia)) {
             resetControlInput();
-            logForceDiagnostic("unusable_mass_properties", subLevel, massData, hasControlAxes);
             return;
         }
         updateSmoothedMassProperties(rawMass, rawAverageInertia, timeStep);
@@ -260,14 +256,12 @@ public class ServerShipHandler {
         RigidBodyHandle handle = RigidBodyHandle.of(subLevel);
         if (handle == null || !handle.isValid()) {
             resetControlInput();
-            logForceDiagnostic("invalid_rigid_body", subLevel, massData, hasControlAxes);
             return;
         }
         Vector3d omega = handle.getAngularVelocity(new Vector3d());
         Vector3d velocity = handle.getLinearVelocity(new Vector3d());
         if (!isFiniteVector(omega) || !isFiniteVector(velocity)) {
             resetControlInput();
-            logForceDiagnostic("non_finite_velocity", subLevel, massData, hasControlAxes);
             return;
         }
         double totalForceThrust = Math.max(0.0D, data.thruster_force_strength);
@@ -275,7 +269,6 @@ public class ServerShipHandler {
         if (totalForceThrust <= AXIS_EPSILON && totalTorqueThrust <= AXIS_EPSILON) {
             // Function: no available fueled thruster authority means no ship force or torque, including assists.
             resetControlInput();
-            logForceDiagnostic("no_thruster_authority", subLevel, massData, hasControlAxes);
             return;
         }
         double linearDampingAlpha = authorityDampingAlpha(
@@ -289,6 +282,7 @@ public class ServerShipHandler {
         Vector3d invforce = velocity.negate(new Vector3d()).mul(mass * linearDampingAlpha);
 
         double angularTorqueAuthority = angularTorqueAuthority(totalTorqueThrust, mass, averageInertia);
+        boolean rateSteering = controlling && data.isviewlocked && !data.isWarpPreparing && !data.hasPendingWarpTeleport;
         double angularDampingAlpha = authorityDampingAlpha(
                 angularTorqueAuthority * FLIGHT_ASSIST_ANGULAR_THRUST_FRACTION,
                 averageInertia,
@@ -297,7 +291,10 @@ public class ServerShipHandler {
                 FLIGHT_ASSIST_ANGULAR_RESPONSE,
                 timeStep
         );
-        if (isIdleTorqueHoldActive(controlling)) {
+        if (rateSteering) {
+            // The rate controller owns angular braking too; adding legacy assist would fight the requested rate.
+            angularDampingAlpha = 0;
+        } else if (isIdleTorqueHoldActive(controlling)) {
             angularDampingAlpha = Math.max(
                     angularDampingAlpha,
                     idleAngularHoldDampingAlpha(totalTorqueThrust, mass, omega.length(), timeStep)
@@ -360,7 +357,7 @@ public class ServerShipHandler {
             finaltorque.add(Vec.toVector3d(autoLevelImpulse));
         }
         // Function: anti-gravity is not a thruster demand, so keep it out of visual throttle and fuel budgeting.
-        Vector3d thrusterVisualForce = calculateVisualForceFromPhysicsForce(subLevel, nonAntiGravityLinearImpulse);
+        Vector3d thrusterVisualForce = calculateVisualForceFromPhysicsForce(subLevel, nonAntiGravityLinearImpulse, timeStep);
 
         double torqueAlpha = smoothingAlpha(CONTROL_INPUT_RESPONSE, timeStep);
         double throttleAlpha = smoothingAlpha(THROTTLE_INPUT_RESPONSE, timeStep);
@@ -389,6 +386,9 @@ public class ServerShipHandler {
             Vec3 translationInput = data.getForce();
             if (data.isWarpPreparing || data.hasPendingWarpTeleport) {
                 smoothedControlTorque.set(0.0D, 0.0D, 0.0D);
+            } else if (rateSteering) {
+                // Mouse smoothing is already time-based on the client; avoid a second input lag layer.
+                smoothedControlTorque.set(steeringTorque.x, steeringTorque.y, steeringTorque.z);
             } else {
                 smoothVector(smoothedControlTorque, steeringTorque.x, steeringTorque.y, steeringTorque.z, torqueAlpha);
             }
@@ -405,19 +405,34 @@ public class ServerShipHandler {
             Vector3d controlDeltaOmega = data.isWarpPreparing
                     ? Vec.toVector3d(warpSeatControl).mul(activeDeltaOmegaScale)
                     : new Vector3d(smoothedControlTorque).mul(deltaOmegaScale);
+            if (rateSteering) {
+                Vector3d seatOmega = Vec.toVector3d(calculateSeatLocalAngularVelocity(omega));
+                if (AutoLevelUtils.isEffective(data)) {
+                    // Auto-level retains pitch/roll ownership; mouse yaw still uses the personal rate target.
+                    seatOmega.x = seatOmega.z = 0;
+                }
+                controlDeltaOmega = com.kodu16.vsie.content.controlseat.SeatSteeringController.deltaOmega(
+                        smoothedControlTorque, seatOmega, data.steeringSettings,
+                        angularTorqueAuthority / rawAverageInertia, timeStep, data.istorqueassiston);
+            }
 
             if (data.isWarpPreparing) {
 
                 WarpUtils.tryLaunchWarpProjectile(data, subLevel, omega, warpForwardDirection, worldYDirection, warpRightDirection);
             }
 
+            // Rate tracking uses the current tensor directly; mass-history smoothing must not amplify its response.
             Vec3 Invarianttorque = calculateWorldAngularImpulseForControl(
                     subLevel,
                     momentOfInertia,
                     controlDeltaOmega,
                     rawAverageInertia,
-                    averageInertia
+                    rateSteering ? rawAverageInertia : averageInertia
             );
+            // A high client preference cannot grant more angular impulse than the available thrusters.
+            double pilotImpulseLimit = angularTorqueAuthority * timeStep;
+            if (rateSteering && Invarianttorque.length() > pilotImpulseLimit)
+                Invarianttorque = Invarianttorque.scale(pilotImpulseLimit / Invarianttorque.length());
             // Function: physics keeps the original seat-forward throttle sign.
             double forcescale = -smoothedThrottle * totalForceThrust * CONTROL_FORCE_SCALE * timeStep;
             Vec3 Invariantforce = new Vec3(worldXDirection.x * forcescale, worldXDirection.y * forcescale, worldXDirection.z * forcescale);
@@ -438,7 +453,6 @@ public class ServerShipHandler {
             nonAntiGravityLinearImpulse.add(Vec.toVector3d(translationForce));
             thrusterVisualForce.add(Vec.toVector3d(visualThrottleForce));
             thrusterVisualForce.add(Vec.toVector3d(visualTranslationForce));
-            //LogUtils.getLogger().warn("finaltorque:"+finaltorque+"inverttorque:"+invtorque+"origin:"+Invarianttorque);
         } else {
             // Function: when the pilot leaves, keep assist damping active and only clear stale manual input.
             clearManualControlInput();
@@ -451,19 +465,6 @@ public class ServerShipHandler {
         ServerShipUtils.applyWorldForceAndTorqueAtCenterOfMass(subLevel,finalforce,finaltorque);
     }
 
-    private void logForceDiagnostic(String reason, ServerSubLevel subLevel, MassData massData, boolean hasControlAxes) {
-        String message = "reason=" + reason
-                + " dim=" + (subLevel == null || subLevel.getLevel() == null
-                        ? "unknown" : subLevel.getLevel().dimension().location())
-                + " subLevel=" + (subLevel == null ? "null" : subLevel.getUniqueId())
-                + " mass=" + (massData == null ? "null" : (massData.isInvalid() ? "invalid" : "valid"))
-                + " axes=" + hasControlAxes;
-        if (!message.equals(lastForceDiag) || System.currentTimeMillis() - lastForceDiagMs > 2000L) {
-            lastForceDiag = message;
-            lastForceDiagMs = System.currentTimeMillis();
-            LogUtils.getLogger().info("[VSIE-SEAT-DIAG] phase=FORCE_EARLY_RETURN {}", message);
-        }
-    }
 
 
     private static double smoothingAlpha(double response, double timeStep) {
@@ -597,15 +598,16 @@ public class ServerShipHandler {
         data.seatGForce = Math.max(0.0D, nonGravityAcceleration.length() / STANDARD_GRAVITY);
     }
 
-    private Vector3d calculateVisualForceFromPhysicsForce(ServerSubLevel subLevel, Vector3d physicsForce) {
+    private Vector3d calculateVisualForceFromPhysicsForce(ServerSubLevel subLevel, Vector3d physicsForce, double timeStep) {
         if (physicsForce == null || physicsForce.lengthSquared() <= AXIS_EPSILON) {
             return new Vector3d();
         }
 
         // Function: physics impulse sign is opposite of the thrust demand used to choose nozzle flames.
         Vec3 demandDirection = Vec.toVec3(new Vector3d(physicsForce).negate());
-        double sameFacingThrust = sameFacingThrustForWorldThrustDirection(subLevel, demandDirection, data.thruster_force_strength);
-        double demandRatio = Math.min(1.0D, physicsForce.length() / Math.max(data.thruster_force_strength, AXIS_EPSILON));
+        // Capacity selection takes actual thrust, whereas the output vector describes exhaust.
+        double sameFacingThrust = sameFacingThrustForWorldThrustDirection(subLevel, demandDirection.scale(-1), data.thruster_force_strength);
+        double demandRatio = ThrusterDemandUnits.impulseRatio(physicsForce.length(), data.thruster_force_strength, CONTROL_FORCE_SCALE, timeStep);
         return Vec.toVector3d(demandDirection.normalize().scale(demandRatio * sameFacingThrust));
     }
 
@@ -615,7 +617,8 @@ public class ServerShipHandler {
         }
 
         Vec3 demandDirection = smoothedThrottle > 0.0D ? worldXDirection : worldXDirection.scale(-1.0D);
-        double sameFacingThrust = sameFacingThrustForWorldThrustDirection(subLevel, demandDirection, data.thruster_force_strength);
+        // Exhaust points opposite the actual thrust used to select the facing-capacity group.
+        double sameFacingThrust = sameFacingThrustForWorldThrustDirection(subLevel, demandDirection.scale(-1), data.thruster_force_strength);
         double visualForceScale = Math.abs(smoothedThrottle) * sameFacingThrust;
         // Function: visual force uses thrust-demand units, not physics impulse units, so force contribution scales like throttle.
         return demandDirection.normalize().scale(visualForceScale);
@@ -633,8 +636,8 @@ public class ServerShipHandler {
 
         double sameFacingThrust = sameFacingThrustForWorldThrustDirection(subLevel, demandDirection, data.thruster_force_strength);
         double visualForceScale = Math.min(1.0D, smoothedTranslationInput.length()) * getTranslationThrottleEquivalent() * sameFacingThrust;
-        // Function: locked-view translation renders at its 10-percent throttle equivalent without the physics timestep scale.
-        return demandDirection.normalize().scale(visualForceScale);
+        // Translation above is actual thrust; convert to exhaust only after selecting its capacity.
+        return demandDirection.normalize().scale(-visualForceScale);
     }
 
     private double sameFacingThrustForWorldThrustDirection(ServerSubLevel subLevel, Vec3 worldThrustDirection, double fallback) {

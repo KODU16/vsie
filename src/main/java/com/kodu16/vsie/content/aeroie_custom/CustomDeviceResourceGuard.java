@@ -19,7 +19,30 @@ public final class CustomDeviceResourceGuard {
     private CustomDeviceResourceGuard() {
     }
 
+    /** Loading and library export share the same definition/resource eligibility rule. */
+    public static boolean isLoadableDefinition(CustomDeviceDefinition definition) {
+        if (definition == null) return false;
+        try { return firstMissingObj(definition).isEmpty(); }
+        catch (IllegalArgumentException ex) { return false; }
+    }
+
     public static Optional<String> firstMissingObj(CustomDeviceDefinition definition) {
+        // Projectile models may live in a different asset root and must be checked before either body branch returns.
+        if ("projectile".equals(definition.weaponType) && definition.projectileModel.enabled()) {
+            for (String path : definition.projectileModel.paths()) {
+                if (!Files.isRegularFile(CustomDeviceStorage.resolveResource(definition.projectileModel.resourceType, path)))
+                    return Optional.of("projectile: " + path);
+            }
+        }
+        if (definition.isGeckoAsset()) {
+            // Native definitions own a full model and texture instead of per-bone OBJ resources.
+            for (String resource : java.util.List.of(definition.geckoModel, definition.geckoTexture)) {
+                if (!Files.isRegularFile(CustomDeviceStorage.resolveResource(definition.deviceType, resource))) {
+                    return Optional.of(resource);
+                }
+            }
+            return Optional.empty();
+        }
         for (CustomDeviceDefinition.Bone bone : definition.bones) {
             if (bone.model == null || bone.model.isBlank()) {
                 continue;
@@ -39,6 +62,16 @@ public final class CustomDeviceResourceGuard {
     public static boolean removePlacedDeviceIfMissingObj(Level level, BlockPos pos, CustomDeviceDefinition definition) {
         if (level == null || level.isClientSide) {
             return false;
+        }
+        if (level instanceof ServerLevel server) {
+            // Rebuild missing isolated files from save-owned blueprint data, never from another world's library.
+            com.kodu16.vsie.integration.blueprint.BlueprintCustomAssets.hash(definition).ifPresent(hash -> {
+                byte[] bundle = com.kodu16.vsie.integration.blueprint.BlueprintCustomSavedData.get(server).get(hash);
+                if (bundle != null) {
+                    try { com.kodu16.vsie.integration.blueprint.BlueprintCustomAssets.install(bundle, hash); }
+                    catch (java.io.IOException | RuntimeException e) { com.mojang.logging.LogUtils.getLogger().warn("Cannot restore blueprint asset cache", e); }
+                }
+            });
         }
         Optional<String> missing = firstMissingObj(definition);
         if (missing.isEmpty()) {

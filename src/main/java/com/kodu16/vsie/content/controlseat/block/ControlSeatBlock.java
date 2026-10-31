@@ -36,7 +36,7 @@ public class ControlSeatBlock extends AbstractControlSeatBlock {
     }
 
     @Override
-    public MapCodec<ControlSeatBlock> codec() {
+    public MapCodec<? extends ControlSeatBlock> codec() {
         return CODEC;
     }
 

@@ -1,0 +1,39 @@
+{
+  "name": "Ice Cream",
+  "icon": "vsie:ice_cream_bucket",
+  "category": "vsie:materials",
+  "sortnum": 20,
+  "extra_recipe_mappings": {
+    "vsie:ice_cream_base_bucket": 0,
+    "vsie:ice_cream_bucket": 1
+  },
+  "pages": [
+    {
+      "type": "patchouli:spotlight",
+      "item": "vsie:ice_cream_base_bucket",
+      "title": "Ice Cream Base",
+      "text": "Mix 1000 mB of milk, 1 sugar and 1 ice in a Create mixer to make 1000 mB of plain ice cream base. No heat is required.$(br2)Use buckets or pipes to store it in any AeroIE fuel tank."
+    },
+    {
+      "type": "patchouli:spotlight",
+      "item": "vsie:ice_cream_bucket",
+      "title": "High-Altitude Freezing",
+      "text": "Only in the Overworld: raise a tank above the current dimension build ceiling plus 50 blocks.$(br2)In a standard Overworld this means above Y=370. The entire tank converts to an equal volume of Ice Cream. Moving subspaces use actual world height. Other dimensions do not convert."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Drinking Ice Cream",
+      "text": "Hold use to drink an Ice Cream Bucket and receive an empty bucket.$(br2)It provides the same hunger, saturation, Regeneration and Absorption as a regular Golden Apple, even at full hunger.$(br2)It does not cure other effects like milk."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Any-item flavors",
+      "text": "Mix any 1 item (including block items), 1 packed ice and 1000 mB milk for 1000 mB of flavored base. No sugar or datapack registration is needed.$(br2)The ingredient texture determines its color and its name determines the flavor name. Freeze it at the same altitude. Tanks, pipes and buckets preserve its flavor.$(br2)Packed ice itself requires 2 packed ice per batch."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Fixed random effects",
+      "text": "Flavored ice cream restores the same hunger and saturation, with 1–6 distinct effects, levels I–V, lasting 10 seconds to 5 minutes. Instant effects apply immediately.$(br2)Each ingredient always has the same combination, saved with the world. Modded effects are included.$(br2)Foods with nonnegative nutrition and saturation exclude harmful effects. Other ingredients have no restriction. Flavored ice cream replaces the plain variety’s golden-apple effects."
+    }
+  ]
+}

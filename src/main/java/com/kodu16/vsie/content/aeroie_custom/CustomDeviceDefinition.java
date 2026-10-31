@@ -28,8 +28,13 @@ public final class CustomDeviceDefinition {
     public String deviceType = "turret";
     public String id = "custom_turret";
     public String name = "Custom Turret";
+    // Item icon and survival ingredients are serialized with old and new definition packages.
+    public CustomCraftingSpec crafting = new CustomCraftingSpec();
     public String hudShortName = "";
     public String geckoModel = "";
+    // Keep authored GeckoLib assets distinct from generated OBJ scaffolds in old definitions.
+    public String assetSource = "obj";
+    public String geckoTexture = "";
     public String turretType = "turret";
     public String fireAnimation = "";
     public String fireAnimationName = "";
@@ -49,6 +54,8 @@ public final class CustomDeviceDefinition {
     public int projectileLifetimeTicks = 20 * 15;
     public float projectileSpeedBlocksPerSecond = 120.0F;
     public CustomFxConfig projectileFx = new CustomFxConfig();
+    // Visual snapshot is shared by turret and fixed-weapon projectiles; old definitions keep the default body.
+    public CustomProjectileModel projectileModel = new CustomProjectileModel();
     public int firepointIntervalTicks = 1;
     public float thrusterThrust = 20_000.0F;
     public int thrusterFuelMbPerTickPerPercent = 1;
@@ -136,6 +143,10 @@ public final class CustomDeviceDefinition {
         return null;
     }
 
+    public boolean isGeckoAsset() {
+        return "geckolib".equals(assetSource);
+    }
+
     public Bone addFirepoint() {
         if (firepointCount >= MAX_BONES) {
             throw new IllegalArgumentException("Too many firepoint bone groups");
@@ -148,7 +159,8 @@ public final class CustomDeviceDefinition {
     }
 
     public Bone removeLastFirepoint() {
-        if (firepointCount <= 1) {
+        // The last authored point may be removed; runtime supplies an origin emitter instead.
+        if (firepointCount <= 0) {
             return null;
         }
         Bone firepoint = findBone("firepoint" + firepointCount);
@@ -204,12 +216,26 @@ public final class CustomDeviceDefinition {
         deviceType = normalize(deviceType).toLowerCase(java.util.Locale.ROOT);
         id = normalize(id);
         name = normalize(name);
+        if (crafting == null) crafting = new CustomCraftingSpec();
+        crafting.normalizeAndValidate();
         hudShortName = sanitizeHudShortName(hudShortName);
         geckoModel = CustomDeviceStorage.normalizeRelativePath(geckoModel);
+        assetSource = normalize(assetSource).toLowerCase(java.util.Locale.ROOT);
+        if (assetSource.isBlank()) assetSource = "obj";
+        geckoTexture = CustomDeviceStorage.normalizeRelativePath(geckoTexture);
+        if (!List.of("obj", "geckolib").contains(assetSource)) {
+            throw new IllegalArgumentException("Unknown custom asset source: " + assetSource);
+        }
+        if (isGeckoAsset() && (!geckoModel.startsWith("geckolib/")
+                || !geckoModel.matches("[a-z0-9_./-]+\\.geo\\.json")
+                || !geckoTexture.startsWith("geckolib/") || !geckoTexture.matches("[a-z0-9_./-]+\\.png"))) {
+            throw new IllegalArgumentException("GeckoLib assets require geckolib/ model and PNG paths");
+        }
         turretType = normalize(turretType).toLowerCase(java.util.Locale.ROOT);
-        fireAnimation = "turret".equals(deviceType)
-                ? CustomTurretAnimationResources.normalizeRelativeAnimationPath(fireAnimation) : "";
-        fireAnimationName = "turret".equals(deviceType) ? normalize(fireAnimationName) : "";
+        // Weapon and turret definitions both retain firing animation selections through save/sync.
+        boolean animatedWeapon = "turret".equals(deviceType) || "weapon".equals(deviceType);
+        fireAnimation = animatedWeapon ? CustomTurretAnimationResources.normalizeRelativeAnimationPath(fireAnimation) : "";
+        fireAnimationName = animatedWeapon ? normalize(fireAnimationName) : "";
         weaponType = normalize(weaponType).toLowerCase(java.util.Locale.ROOT);
         ammoItemId = normalize(ammoItemId).toLowerCase(java.util.Locale.ROOT);
         thrusterFuel = normalize(thrusterFuel).toLowerCase(java.util.Locale.ROOT);
@@ -233,9 +259,9 @@ public final class CustomDeviceDefinition {
             throw new IllegalArgumentException("Invalid custom turret type: " + turretType);
         }
         if (!fireAnimation.isBlank() && fireAnimationName.isBlank()) {
-            fireAnimationName = CustomTurretAnimationResources.defaultAnimationName(fireAnimation);
+            fireAnimationName = CustomTurretAnimationResources.defaultAnimationName(deviceType, fireAnimation);
         }
-        if (!fireAnimationName.isBlank() && !fireAnimationName.matches("[A-Za-z0-9_./:-]{1,128}")) {
+        if (fireAnimationName.length() > 128 || fireAnimationName.chars().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("Invalid custom turret fire animation name");
         }
         if (fireCooldownTicks < 1 || fireCooldownTicks > 72_000) {
@@ -259,6 +285,10 @@ public final class CustomDeviceDefinition {
             projectileFx = new CustomFxConfig();
         }
         projectileFx.normalizeAndValidate();
+        if (projectileModel == null) projectileModel = new CustomProjectileModel();
+        if (projectileModel.enabled() && !("turret".equals(deviceType) || "weapon".equals(deviceType)))
+            throw new IllegalArgumentException("Only turrets and weapons can configure projectile models");
+        projectileModel.normalizeAndValidate();
         if (projectileLifetimeTicks < 1 || projectileLifetimeTicks > 72_000) {
             throw new IllegalArgumentException("Custom projectile lifetime must be 1-72000 ticks");
         }
@@ -276,7 +306,10 @@ public final class CustomDeviceDefinition {
             if (bone == null) {
                 throw new IllegalArgumentException("Null bone");
             }
-            bone.normalizeAndValidate();
+            bone.normalizeAndValidate(isGeckoAsset());
+            if (isGeckoAsset() && (!bone.model.isBlank() || !bone.texture.isBlank())) {
+                throw new IllegalArgumentException("GeckoLib definitions cannot mix OBJ bone assets");
+            }
             if (byId.put(bone.id, bone) != null) {
                 throw new IllegalArgumentException("Duplicate bone id: " + bone.id);
             }
@@ -286,7 +319,7 @@ public final class CustomDeviceDefinition {
                 throw new IllegalArgumentException("Missing parent bone: " + bone.parent);
             }
             validateParentChain(bone, byId);
-            if ("turret".equals(deviceType) && !isBoneGroup(bone.id) && !isRequiredBoneGroup(bone.parent)) {
+            if (!isGeckoAsset() && "turret".equals(deviceType) && !isBoneGroup(bone.id) && !isRequiredBoneGroup(bone.parent)) {
                 throw new IllegalArgumentException("Custom bone parent must be root, turret, cannon or long_cannon: " + bone.id);
             }
             if (!"decoration".equals(deviceType) && isBoneGroup(bone.id)
@@ -297,10 +330,14 @@ public final class CustomDeviceDefinition {
         if (!"decoration".equals(deviceType)) {
             validateRequiredBone(byId, "root", "");
         }
-        if ("turret".equals(deviceType)) {
+        if ("turret".equals(deviceType) && !isGeckoAsset()) {
             validateRequiredBone(byId, "turret", "root");
             validateRequiredBone(byId, "cannon", "turret");
             validateRequiredBone(byId, "long_cannon", "cannon");
+        }
+        if (isGeckoAsset() && "turret".equals(deviceType)
+                && (!byId.containsKey("turret") || !byId.containsKey("cannon"))) {
+            throw new IllegalArgumentException("GeckoLib turrets require turret and cannon bones");
         }
         validateFirepoints(byId);
         validateThrusterPoints(byId);
@@ -327,6 +364,15 @@ public final class CustomDeviceDefinition {
                 || isFlamepointBoneGroup(boneId) || isTrailpointBoneGroup(boneId);
     }
 
+    /** Zero authored points still produce one emitter, without adding a fake bone to the asset. */
+    public boolean usesOriginFirepoint() {
+        return firepointCount == 0 && ("turret".equals(deviceType) || "weapon".equals(deviceType));
+    }
+
+    public int effectiveFirepointCount() {
+        return usesOriginFirepoint() ? 1 : firepointCount;
+    }
+
     private void validateFirepoints(Map<String, Bone> byId) {
         if ("thruster".equals(deviceType) || "decoration".equals(deviceType)) {
             if (firepointCount != 0) {
@@ -334,14 +380,14 @@ public final class CustomDeviceDefinition {
             }
             return;
         }
-        if (firepointCount < 1 || firepointCount > MAX_BONES) {
-            throw new IllegalArgumentException("Custom weapon/turret needs at least one firepoint bone group");
+        if (firepointCount < 0 || firepointCount > MAX_BONES) {
+            throw new IllegalArgumentException("Custom weapon/turret firepoint count is out of range");
         }
         int observed = 0;
         for (Bone bone : bones) {
             if (bone.id.startsWith("firepoint")) {
                 if (!isFirepointBoneGroup(bone.id)
-                        || ("turret".equals(deviceType) && !"long_cannon".equals(bone.parent))) {
+                        || (!isGeckoAsset() && "turret".equals(deviceType) && !"long_cannon".equals(bone.parent))) {
                     throw new IllegalArgumentException("Firepoint groups must be contiguous children of long_cannon: " + bone.id);
                 }
                 observed++;
@@ -352,7 +398,7 @@ public final class CustomDeviceDefinition {
         }
         for (int index = 1; index <= firepointCount; index++) {
             Bone bone = byId.get("firepoint" + index);
-            if (bone == null || ("turret".equals(deviceType) && !"long_cannon".equals(bone.parent))) {
+            if (bone == null || (!isGeckoAsset() && "turret".equals(deviceType) && !"long_cannon".equals(bone.parent))) {
                 throw new IllegalArgumentException("Missing firepoint bone group: firepoint" + index);
             }
         }
@@ -469,12 +515,12 @@ public final class CustomDeviceDefinition {
             return bone;
         }
 
-        private void normalizeAndValidate() {
+        private void normalizeAndValidate(boolean geckoAsset) {
             id = normalize(id);
             parent = normalize(parent);
             model = CustomDeviceStorage.normalizeRelativePath(model);
             texture = CustomDeviceStorage.normalizeRelativePath(texture);
-            if (!SAFE_ID.matcher(id).matches()) {
+            if (!(geckoAsset ? !id.isBlank() && id.length() <= 128 : SAFE_ID.matcher(id).matches())) {
                 throw new IllegalArgumentException("Invalid bone id: " + id);
             }
             if (id.equals(parent)) {

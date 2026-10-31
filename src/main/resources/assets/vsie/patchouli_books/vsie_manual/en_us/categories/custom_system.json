@@ -1,0 +1,6 @@
+{
+  "name": "Custom Device System",
+  "description": "A numbered walkthrough from source assets to functioning devices: models, bones, settings, effects, placement, and sharing.",
+  "icon": "vsie:custom_turret_terminal",
+  "sortnum": 8
+}

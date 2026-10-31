@@ -59,6 +59,8 @@ public class ScanNearByShips {
             Map<String, Object> attr = new HashMap<>();
             attr.put("id", (long) subLevel.getRuntimeId());
             attr.put("slug", slug);
+            // Keep IFF names intact while adding optional blueprint/model presentation fields.
+            com.kodu16.vsie.integration.spawner.SpawnerShipLabels.copyToScan(subLevel, attr);
             attr.put("dimension", serverLevel.dimension().location().toString());
             attr.put("x", center.x);
             attr.put("y", center.y);

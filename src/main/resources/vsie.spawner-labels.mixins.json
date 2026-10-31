@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.kodu16.vsie.mixin",
+  "plugin": "com.kodu16.vsie.mixin.SpawnerShipLabelPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["SpawnerShipLabelMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

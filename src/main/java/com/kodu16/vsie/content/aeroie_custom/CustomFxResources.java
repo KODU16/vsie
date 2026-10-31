@@ -22,7 +22,9 @@ public final class CustomFxResources {
     }
 
     public static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("AeroIE").resolve("fx").toAbsolutePath().normalize();
+        // Keep Photon references identical while resolving transferred files inside the active server cache.
+        return com.kodu16.vsie.content.aeroie_custom.sync.ServerLibraryMirror.root("AeroIE/fx",
+                FMLPaths.GAMEDIR.get().resolve("AeroIE").resolve("fx").toAbsolutePath().normalize());
     }
 
     public static Path ensureRoot() throws IOException {

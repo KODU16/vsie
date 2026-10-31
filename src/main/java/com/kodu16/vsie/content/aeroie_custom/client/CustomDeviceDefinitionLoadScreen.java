@@ -5,6 +5,7 @@ import com.kodu16.vsie.content.aeroie_custom.CustomDeviceDefinition;
 import com.kodu16.vsie.content.aeroie_custom.CustomDeviceStorage;
 import com.kodu16.vsie.foundation.client.CrispScreen;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
@@ -22,7 +23,9 @@ final class CustomDeviceDefinitionLoadScreen extends CrispScreen {
     private static final int ROW_HEIGHT = 18;
     private final Screen parent;
     private final Consumer<CustomDeviceDefinition> onLoad;
-    private List<String> directories = List.of("");
+    private List<String> directories = List.of();
+    private CustomDefinitionFolders catalog;
+    private boolean showOther;
     private int selected;
     private int firstVisible;
     private int left;
@@ -39,21 +42,27 @@ final class CustomDeviceDefinitionLoadScreen extends CrispScreen {
 
     @Override
     protected void init() {
-        directories = CustomDeviceStorage.scanDirectories();
+        catalog = CustomDefinitionFolders.scan();
+        refreshDirectories();
         panelWidth = Math.min(440, width - 32);
         panelHeight = Math.min(300, height - 28);
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
+        addRenderableWidget(Checkbox.builder(Component.translatable("screen.vsie.custom_definition_folder.show_other"), font)
+                .pos(left + 10, top + 57).selected(showOther).onValueChange((box, checked) -> {
+                    showOther = checked; refreshDirectories();
+                }).build());
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics, mouseX, mouseY, partialTick);
         graphics.fill(0, 0, width, height, 0xA61C1E22);
-        graphics.fill(left - 2, top - 2, left + panelWidth + 2, top + panelHeight + 2, 0xAA87CEFA);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, PANEL);
-        graphics.fill(left, top, left + panelWidth, top + 38, FRAME);
-        graphics.fill(left, top + panelHeight - 38, left + panelWidth, top + panelHeight, FRAME);
+        // The shared sprite supplies the outer border.
+        // Opaque, resizable editor framing.
+        CustomEditorTheme.panel(graphics, left, top, panelWidth, panelHeight);
+        CustomEditorTheme.strip(graphics, left + 4, top + 4, left + panelWidth - 4, top + 38);
+        CustomEditorTheme.strip(graphics, left + 4, top + panelHeight - 38, left + panelWidth - 4, top + panelHeight - 4);
         graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_load.header"),
                 left + 12, top + 14, ACCENT, false);
         graphics.drawString(font, Component.literal(CustomDeviceStorage.root().toString()),
@@ -67,11 +76,14 @@ final class CustomDeviceDefinitionLoadScreen extends CrispScreen {
                 Component.translatable("screen.vsie.custom_turret_load.load"), true);
         drawButton(graphics, left + panelWidth - 90, top + panelHeight - 27, 76,
                 Component.translatable("gui.cancel"), false);
+        super.render(graphics, mouseX, mouseY, partialTick);
     }
 
     private void drawDirectories(GuiGraphics graphics, int mouseX, int mouseY) {
-        int listTop = top + 58;
-        int visible = Math.max(1, (panelHeight - 104) / ROW_HEIGHT);
+        int listTop = top + 83;
+        int visible = visibleRows();
+        if (directories.isEmpty()) graphics.drawWordWrap(font, Component.translatable("screen.vsie.custom_definition_folder.empty"),
+                left + 14, listTop + 8, panelWidth - 28, MUTED);
         for (int row = 0; row < visible; row++) {
             int index = firstVisible + row;
             if (index >= directories.size()) {
@@ -83,19 +95,20 @@ final class CustomDeviceDefinitionLoadScreen extends CrispScreen {
             graphics.fill(left + 8, y, left + panelWidth - 8, y + ROW_HEIGHT - 1,
                     active ? 0xCC62686E : hovered ? 0x99565B61 : 0x332E3238);
             String path = directories.get(index);
-            String label = path.isEmpty() ? "/" : "/" + path;
-            graphics.drawString(font, Component.literal("> " + label), left + 14, y + 4,
+            graphics.drawString(font, CustomDefinitionFolders.clipped(font, catalog.label(path), panelWidth - 28), left + 14, y + 4,
                     active ? TEXT : 0xFFAAC3C1, false);
         }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (super.mouseClicked(mouseX, mouseY, button)) return true;
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            int listTop = top + 58;
+            int listTop = top + 83;
             int row = (int) ((mouseY - listTop) / ROW_HEIGHT);
             int index = firstVisible + row;
-            if (mouseX >= left + 8 && mouseX < left + panelWidth - 8 && row >= 0 && index < directories.size()) {
+            if (inside(mouseX, mouseY, left + 8, listTop, panelWidth - 16, visibleRows() * ROW_HEIGHT)
+                    && row >= 0 && index < directories.size()) {
                 selected = index;
                 return true;
             }
@@ -113,14 +126,15 @@ final class CustomDeviceDefinitionLoadScreen extends CrispScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        int visible = Math.max(1, (panelHeight - 104) / ROW_HEIGHT);
+        int visible = visibleRows();
         firstVisible = Math.max(0, Math.min(Math.max(0, directories.size() - visible),
                 firstVisible + (scrollY < 0 ? 1 : -1)));
         return true;
     }
 
     private void load() {
-        List<CustomDeviceStorage.DefinitionFile> files = CustomDeviceStorage.loadDefinitionFiles(directories.get(selected));
+        if (directories.isEmpty()) return;
+        List<CustomDeviceStorage.DefinitionFile> files = catalog.files(directories.get(selected));
         if (files.isEmpty()) {
             status = Component.translatable("screen.vsie.custom_turret_load.empty_folder");
             return;
@@ -135,16 +149,23 @@ final class CustomDeviceDefinitionLoadScreen extends CrispScreen {
         minecraft.setScreen(parent);
     }
 
+    private int visibleRows() { return Math.max(1, (panelHeight - 129) / ROW_HEIGHT); }
+    private void refreshDirectories() {
+        String previous = directories.isEmpty() ? null : directories.get(selected);
+        directories = catalog.paths(showOther);
+        selected = Math.max(0, directories.indexOf(previous));
+        firstVisible = 0; status = Component.empty();
+    }
+
     @Override
     public void onClose() {
         minecraft.setScreen(parent);
     }
 
     private static void drawButton(GuiGraphics graphics, int x, int y, int width, Component label, boolean accent) {
-        graphics.fill(x, y, x + width, y + 20, accent ? 0xCC538CA5 : 0xCC565B61);
-        graphics.fill(x, y + 18, x + width, y + 20, accent ? ACCENT : MUTED);
-        graphics.drawCenteredString(net.minecraft.client.Minecraft.getInstance().font, label, x + width / 2, y + 6,
-                accent ? TEXT : 0xFFAAC3C1);
+        // Texture, colour and label placement share the same physical press state.
+        CustomEditorTheme.buttonWithLabel(graphics, net.minecraft.client.Minecraft.getInstance().font,
+                label, x, y, width, 20, accent);
     }
 
     private static boolean inside(double x, double y, int left, int top, int width, int height) {

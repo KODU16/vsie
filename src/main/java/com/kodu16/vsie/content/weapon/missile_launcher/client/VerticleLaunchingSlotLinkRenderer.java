@@ -141,7 +141,10 @@ public class VerticleLaunchingSlotLinkRenderer {
         );
         appendControlSeatMarkers(controlSeat, markers, STORAGE_STYLE, 4, 5, 6);
         appendControlSeatMarkers(controlSeat, markers, 3, TURRET_STYLE);
-        appendControlSeatMarkers(controlSeat, markers, PERIPHERAL_STYLE, 0, 2, 7);
+        // Enemy propulsion uses the same peripheral marker style as ordinary thrusters.
+        appendControlSeatMarkers(controlSeat, markers, PERIPHERAL_STYLE, 0, 2, 7,
+                AbstractControlSeatBlockEntity.ENEMY_THRUSTER_PERIPHERAL_TYPE,
+                AbstractControlSeatBlockEntity.WHEEL_SUSPENSION_PERIPHERAL_TYPE);
         if (markers.isEmpty()) {
             return;
         }

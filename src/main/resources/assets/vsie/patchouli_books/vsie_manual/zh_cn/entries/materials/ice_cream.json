@@ -1,0 +1,39 @@
+{
+  "name": "冰淇淋",
+  "icon": "vsie:ice_cream_bucket",
+  "category": "vsie:materials",
+  "sortnum": 20,
+  "extra_recipe_mappings": {
+    "vsie:ice_cream_base_bucket": 0,
+    "vsie:ice_cream_bucket": 1
+  },
+  "pages": [
+    {
+      "type": "patchouli:spotlight",
+      "item": "vsie:ice_cream_base_bucket",
+      "title": "冰淇淋原液",
+      "text": "使用 Create 搅拌器，将 1000 mB 牛奶、1 个糖和 1 个冰混合，得到 1000 mB 普通冰淇淋原液，无需加热。$(br2)原液可以通过桶和流体管道存入小型、中型或大型 AeroIE 燃料储罐。"
+    },
+    {
+      "type": "patchouli:spotlight",
+      "item": "vsie:ice_cream_bucket",
+      "title": "高空冻结",
+      "text": "仅在主世界生效：将装有原液的燃料储罐放至当前维度建筑上限再加 50 格以上。$(br2)（标准主世界需要超过 Y=370）。整罐原液会立即转换为等量冰淇淋。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "饮用冰淇淋",
+      "text": "手持冰淇淋桶长按使用键饮用，之后返还空桶。$(br2)饮用获得与普通金苹果相同的饥饿值、饱和度、生命恢复和伤害吸收效果，饥饿值已满时也能饮用。$(br2)冰淇淋不会像牛奶一样清除其他状态效果。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "任意物品口味",
+      "text": "将任意 1 个物品（包括方块物品）、1 个浮冰和 1000 mB 牛奶搅拌，可得到 1000 mB 对应口味原液。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "固定的随机效果",
+      "text": "口味冰淇淋饮用后恢复与普通冰淇淋相同的饥饿值和饱和度，并获得 1～6 种不同的随机效果：等级 I～V，持续 10 秒～5 分钟。瞬时效果按原版立即结算。$(br2)同一原料总是对应同一组合，所有模组注册的效果均可入选。$(br2)原料为食物时，只选有益或中性效果。"
+    }
+  ]
+}

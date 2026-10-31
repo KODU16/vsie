@@ -7,7 +7,6 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import com.kodu16.vsie.content.turret.AbstractTurretBlockEntity;
 import com.kodu16.vsie.content.weapon.AbstractWeaponBlockEntity;
 import com.kodu16.vsie.network.turret.TurretC2SPacket;
-import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -16,7 +15,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraftforge.network.NetworkEvent;
-import org.slf4j.Logger;
 
 import java.util.function.Supplier;
 
@@ -24,7 +22,6 @@ public class WeaponC2SPacket implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<WeaponC2SPacket> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("vsie", "weapon_weaponc2spacket"));
     public static final StreamCodec<FriendlyByteBuf, WeaponC2SPacket> STREAM_CODEC = CustomPacketPayload.codec(WeaponC2SPacket::encode, WeaponC2SPacket::decode);
 
-    public static final Logger LOGGER = LogUtils.getLogger();
     public final BlockPos pos;
     public final int channelchange;
     public WeaponC2SPacket(BlockPos pos, int channelchange) {
@@ -64,7 +61,6 @@ public class WeaponC2SPacket implements CustomPacketPayload {
                 weapon.toggleBreaksBlocksEnabled();
             } else {
                 weapon.modifychannel(channelchange);
-                LogUtils.getLogger().warn(String.valueOf(Component.literal("changing weapon channel"+channelchange)));
             }
             weapon.setChanged();
             weapon.getLevel().sendBlockUpdated(     // 鍚戦檮杩戠帺瀹跺悓姝?BE

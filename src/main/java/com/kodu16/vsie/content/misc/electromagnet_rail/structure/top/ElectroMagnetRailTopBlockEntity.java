@@ -12,14 +12,22 @@ import net.minecraft.world.level.block.state.BlockState;
 import software.bernie.geckolib.animatable.GeoBlockEntity;
 import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
 import software.bernie.geckolib.animatable.instance.SingletonAnimatableInstanceCache;
+import software.bernie.geckolib.animation.Animation;
+import software.bernie.geckolib.animation.AnimationController;
 import software.bernie.geckolib.animation.AnimatableManager;
+import software.bernie.geckolib.animation.PlayState;
+import software.bernie.geckolib.animation.RawAnimation;
 
 import java.util.List;
 
 public class ElectroMagnetRailTopBlockEntity extends SmartBlockEntity implements GeoBlockEntity {
+    private static final RawAnimation OPEN_ANIMATION = RawAnimation.begin()
+            .then("animation.electromagnet_rail_top.open", Animation.LoopType.HOLD_ON_LAST_FRAME);
+    private static final RawAnimation CLOSE_ANIMATION = RawAnimation.begin()
+            .then("animation.electromagnet_rail_top.close", Animation.LoopType.HOLD_ON_LAST_FRAME);
     public final AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
-    public float prevRailOffsetX = 0.0f;
     private boolean boundToCore = false;
+    private Boolean lastRailAnimationState;
 
     public ElectroMagnetRailTopBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
         super(typeIn, pos, state);
@@ -79,7 +87,21 @@ public class ElectroMagnetRailTopBlockEntity extends SmartBlockEntity implements
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-
+        // Keep the receiver synchronized with the core while retaining the authored button and rail motion.
+        controllers.add(new AnimationController<>(this, "rail_controller", 0, state -> {
+            boolean active = isBoundToCore();
+            if (lastRailAnimationState == null) {
+                lastRailAnimationState = active;
+                if (!active) {
+                    return PlayState.STOP;
+                }
+            } else if (lastRailAnimationState != active) {
+                lastRailAnimationState = active;
+                state.getController().forceAnimationReset();
+            }
+            state.setAnimation(active ? OPEN_ANIMATION : CLOSE_ANIMATION);
+            return PlayState.CONTINUE;
+        }));
     }
 
     @Override

@@ -1,10 +1,8 @@
 package com.kodu16.vsie.content.controlseat;
 
-import com.mojang.logging.LogUtils;
 import com.kodu16.vsie.content.controlseat.server.ControlSeatServerData;
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -16,7 +14,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,8 +24,10 @@ import java.util.function.Consumer;
 @SuppressWarnings({"deprecation", "unchecked"})
 public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
     public static final int ENEMY_CANNON_PERIPHERAL_TYPE = 8;
-    private static final Logger LOGGER = LogUtils.getLogger();
-    private static final String LINK_TRACE_PREFIX = "[VSIE-LINK-TRACE]";
+    // Separate enemy propulsion from player thrusters so ordinary seats cannot use it.
+    public static final int ENEMY_THRUSTER_PERIPHERAL_TYPE = 9;
+    // Wheel links share the portable controller/peripheral binding protocol.
+    public static final int WHEEL_SUSPENSION_PERIPHERAL_TYPE = 10;
 
     // Common State
     protected ControlSeatServerData controlseatData;
@@ -46,8 +45,9 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
     public final List<Vec3> linkedAmmoboxes = new ArrayList<>();
     public final List<Vec3> linkedScreens = new ArrayList<>();
     private final List<Vec3> linkedEnemyCannons = new ArrayList<>();
+    private final List<Vec3> linkedEnemyThrusters = new ArrayList<>();
+    private final List<Vec3> linkedWheelSuspensions = new ArrayList<>();
     private final Map<String, MissingLinkedPeripheralState> missingLinkedPeripheralStates = new HashMap<>();
-    private String lastLinkedPeripheralResolutionSignature = "";
 
     public AbstractControlSeatBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
         super(typeIn, pos, state);
@@ -60,6 +60,19 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
 
     // Function: concrete controllers explicitly whitelist their compatible peripheral families.
     public abstract boolean supportsLinkedPeripheralType(int type);
+
+    // Concrete seats choose drive semantics without duplicating packets or peripheral APIs.
+    public boolean allowsDirectBodyControl() { return true; }
+    public boolean applyGroundDriveInput(boolean forward, boolean reverse, boolean left, boolean right,
+                                       int requestedThrottle, long tick) { return false; }
+    protected void tickPilotControls(long tick) { controlseatData.tickCoupling(tick); }
+
+    public List<BlockPos> getLinkedWheelSuspensionPositions() {
+        List<BlockPos> positions = new ArrayList<>(linkedWheelSuspensions.size());
+        for (Vec3 offset : linkedWheelSuspensions)
+            positions.add(BlockPos.containing(toAbsoluteLinkedPeripheralPos(offset)));
+        return positions;
+    }
 
     @Override
     public void write(CompoundTag nbt, HolderLookup.Provider registries, boolean clientPacket) {
@@ -76,11 +89,10 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         writeSupportedVec3List(nbt, "Ammoboxes", linkedAmmoboxes, 6);
         writeSupportedVec3List(nbt, "Screens", linkedScreens, 7);
         writeSupportedVec3List(nbt, "EnemyCannons", linkedEnemyCannons, ENEMY_CANNON_PERIPHERAL_TYPE);
+        writeSupportedVec3List(nbt, "EnemyThrusters", linkedEnemyThrusters, ENEMY_THRUSTER_PERIPHERAL_TYPE);
+        writeSupportedVec3List(nbt, "WheelSuspensions", linkedWheelSuspensions, WHEEL_SUSPENSION_PERIPHERAL_TYPE);
         // Function: distinguish portable seat-relative offsets from legacy absolute Sable plot coordinates.
         nbt.putBoolean(LINKED_PERIPHERAL_POSITION_FORMAT_TAG, true);
-        if (!clientPacket || getLinkedPeripheralCount() > 0) {
-            traceLinkState("WRITE", clientPacket, getLinkedPeripheralCount(), nbt);
-        }
     }
 
     @Override
@@ -96,11 +108,8 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
             this.controlseatData.ally = nbt.getString("ally");
         }
 
-        int previousCount = getLinkedPeripheralCount();
         if (!containsLinkedPeripheralPayload(nbt)) {
             // Function: partial update tags must not erase persistent links they do not carry.
-            LOGGER.warn("{} phase=READ_SKIPPED_PARTIAL context={} clientPacket={} previous={} keys={}",
-                    LINK_TRACE_PREFIX, linkTraceContext(), clientPacket, linkedPeripheralSummary(), nbt.getAllKeys());
             return;
         }
 
@@ -113,6 +122,8 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         linkedAmmoboxes.clear();
         linkedScreens.clear();
         linkedEnemyCannons.clear();
+        linkedEnemyThrusters.clear();
+        linkedWheelSuspensions.clear();
         missingLinkedPeripheralStates.clear();
         boolean relativeFormat = nbt.getBoolean(LINKED_PERIPHERAL_POSITION_FORMAT_TAG);
         readSupportedVec3List(nbt, "Thrusters", linkedThrusters, 0, relativeFormat);
@@ -124,7 +135,8 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         readSupportedVec3List(nbt, "Ammoboxes", linkedAmmoboxes, 6, relativeFormat);
         readSupportedVec3List(nbt, "Screens", linkedScreens, 7, relativeFormat);
         readSupportedVec3List(nbt, "EnemyCannons", linkedEnemyCannons, ENEMY_CANNON_PERIPHERAL_TYPE, relativeFormat);
-        traceLinkState("READ_APPLY", clientPacket, previousCount, nbt);
+        readSupportedVec3List(nbt, "EnemyThrusters", linkedEnemyThrusters, ENEMY_THRUSTER_PERIPHERAL_TYPE, relativeFormat);
+        readSupportedVec3List(nbt, "WheelSuspensions", linkedWheelSuspensions, WHEEL_SUSPENSION_PERIPHERAL_TYPE, relativeFormat);
     }
 
     @Override
@@ -167,11 +179,8 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         if (storedOffset == null) {
             linkedPeripherals.add(relativeOffset);
             setChanged();
-            LOGGER.info("{} phase=LINK_ADD context={} type={} target={} offset={} totals={}",
-                    LINK_TRACE_PREFIX, linkTraceContext(), type, BlockPos.containing(pos),
-                    BlockPos.containing(relativeOffset), linkedPeripheralSummary());
         } else {
-            traceMissingRecovery(storedOffset, type, clearMissingLinkedPeripheralState(storedOffset, type));
+            clearMissingLinkedPeripheralState(storedOffset, type);
         }
         // Function: push updated relative linker data to clients after peripheral link changes.
         sendData();
@@ -188,12 +197,7 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
             return;
         }
 
-        MissingLinkedPeripheralState removedState = clearMissingLinkedPeripheralState(storedOffset, type);
-        LOGGER.warn("{} phase=MISSING_DELETE context={} type={} target={} offset={} missingTicks={} totals={}",
-                LINK_TRACE_PREFIX, linkTraceContext(), type,
-                BlockPos.containing(toAbsoluteLinkedPeripheralPos(storedOffset)), BlockPos.containing(storedOffset),
-                removedState == null ? LINKED_PERIPHERAL_MISSING_TICKS_BEFORE_REMOVAL : removedState.missingTicks,
-                linkedPeripheralSummary());
+        clearMissingLinkedPeripheralState(storedOffset, type);
         setChanged();
         // Function: keep client-side linker overlays consistent after a missing peripheral expires.
         sendData();
@@ -211,10 +215,6 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         }
 
         clearMissingLinkedPeripheralState(storedOffset, type);
-        LOGGER.info("{} phase=LINK_REMOVE_EXPLICIT context={} type={} target={} offset={} totals={}",
-                LINK_TRACE_PREFIX, linkTraceContext(), type,
-                BlockPos.containing(toAbsoluteLinkedPeripheralPos(storedOffset)), BlockPos.containing(storedOffset),
-                linkedPeripheralSummary());
         setChanged();
         // Function: explicit linker unlink should propagate to client-side overlays immediately instead of waiting for missing-tick cleanup.
         sendData();
@@ -229,10 +229,11 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
     public void confirmLinkedPeripheralPresent(Vec3 pos, int type) {
         Vec3 storedOffset = findStoredLinkedOffset(pos, type);
         if (storedOffset != null) {
-            traceMissingRecovery(storedOffset, type, clearMissingLinkedPeripheralState(storedOffset, type));
+            clearMissingLinkedPeripheralState(storedOffset, type);
         }
     }
 
+    // Resolve links only for actual consumers; diagnostic-only world scans are deliberately absent.
     public void forEachLinkedPeripheral(Consumer<Vec3> action, int type) {
         List<Vec3> linkedPeripherals = getLinkedPeripheralOffsets(type);
         if (linkedPeripherals == null) {
@@ -244,70 +245,7 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         }
     }
 
-    protected void traceLinkedPeripheralResolutionIfChanged() {
-        if (level == null) {
-            return;
-        }
 
-        int saved = getLinkedPeripheralCount();
-        int loaded = 0;
-        int sameSubLevel = 0;
-        SubLevel seatSubLevel = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
-        StringBuilder failures = new StringBuilder();
-        for (int type = 0; type <= ENEMY_CANNON_PERIPHERAL_TYPE; type++) {
-            List<Vec3> offsets = getLinkedPeripheralOffsets(type);
-            if (offsets == null) {
-                continue;
-            }
-            for (Vec3 offset : offsets) {
-                BlockPos targetPos = BlockPos.containing(toAbsoluteLinkedPeripheralPos(offset));
-                BlockEntity target = level.getBlockEntity(targetPos);
-                boolean isLoaded = target != null;
-                boolean sharesSubLevel = isLoaded && areSameSubLevel(
-                        seatSubLevel, ServerShipUtils.getSubLevelAtBlockPos(level, targetPos)
-                );
-                if (isLoaded) {
-                    loaded++;
-                }
-                if (sharesSubLevel) {
-                    sameSubLevel++;
-                }
-                if (!isLoaded || !sharesSubLevel) {
-                    if (!failures.isEmpty()) {
-                        failures.append(';');
-                    }
-                    failures.append(type).append('@').append(BlockPos.containing(offset))
-                            .append("->").append(targetPos)
-                            .append(isLoaded ? ":wrong_sublevel" : ":missing");
-                }
-            }
-        }
-
-        String signature = level.dimension().location() + "|" + getBlockPos() + "|" + saved + "|" + loaded
-                + "|" + sameSubLevel + "|" + failures;
-        if (signature.equals(lastLinkedPeripheralResolutionSignature)) {
-            return;
-        }
-        lastLinkedPeripheralResolutionSignature = signature;
-        // Function: distinguish persisted link counts from links that can actually resolve after a dimension handoff.
-        if (saved > 0 && (loaded != saved || sameSubLevel != saved)) {
-            LOGGER.warn("{} phase=RESOLUTION_SNAPSHOT context={} saved={} loaded={} sameSubLevel={} failures={}",
-                    LINK_TRACE_PREFIX, linkTraceContext(), saved, loaded, sameSubLevel, failures);
-        } else {
-            LOGGER.info("{} phase=RESOLUTION_SNAPSHOT context={} saved={} loaded={} sameSubLevel={} failures={}",
-                    LINK_TRACE_PREFIX, linkTraceContext(), saved, loaded, sameSubLevel, failures);
-        }
-    }
-
-    private static boolean areSameSubLevel(SubLevel first, SubLevel second) {
-        if (first == null || second == null) {
-            return false;
-        }
-        if (first == second) {
-            return true;
-        }
-        return first.getUniqueId() != null && first.getUniqueId().equals(second.getUniqueId());
-    }
 
     public List<BlockPos> getLinkedTurretPositionsInOrder() {
         List<BlockPos> turretPositions = new ArrayList<>(linkedTurrets.size());
@@ -335,6 +273,13 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         return cannonPositions;
     }
 
+    public List<BlockPos> getLinkedEnemyThrusterPositionsInOrder() {
+        // Preserve owner-relative links through schematic copies and sublevel plot relocation.
+        List<BlockPos> positions = new ArrayList<>(linkedEnemyThrusters.size());
+        for (Vec3 offset : linkedEnemyThrusters) positions.add(BlockPos.containing(toAbsoluteLinkedPeripheralPos(offset)));
+        return positions;
+    }
+
     private List<Vec3> getLinkedPeripheralOffsets(int type) {
         if (!supportsLinkedPeripheralType(type)) {
             return null;
@@ -349,6 +294,8 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
             case 6 -> linkedAmmoboxes;
             case 7 -> linkedScreens;
             case ENEMY_CANNON_PERIPHERAL_TYPE -> linkedEnemyCannons;
+            case ENEMY_THRUSTER_PERIPHERAL_TYPE -> linkedEnemyThrusters;
+            case WHEEL_SUSPENSION_PERIPHERAL_TYPE -> linkedWheelSuspensions;
             default -> null;
         };
     }
@@ -405,12 +352,6 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
 
         state.missingTicks = state.lastMissingTick == currentTick - 1 ? state.missingTicks + 1 : 1;
         state.lastMissingTick = currentTick;
-        if (state.missingTicks == 1) {
-            LOGGER.warn("{} phase=MISSING_BEGIN context={} type={} target={} offset={} gameTick={}",
-                    LINK_TRACE_PREFIX, linkTraceContext(), type,
-                    BlockPos.containing(toAbsoluteLinkedPeripheralPos(relativeOffset)),
-                    BlockPos.containing(relativeOffset), currentTick);
-        }
         return state.missingTicks >= LINKED_PERIPHERAL_MISSING_TICKS_BEFORE_REMOVAL;
     }
 
@@ -418,15 +359,6 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         return missingLinkedPeripheralStates.remove(getMissingLinkedPeripheralKey(relativeOffset, type));
     }
 
-    private void traceMissingRecovery(Vec3 relativeOffset, int type, MissingLinkedPeripheralState state) {
-        if (state == null || state.missingTicks <= 0) {
-            return;
-        }
-        LOGGER.info("{} phase=MISSING_RECOVERED context={} type={} target={} offset={} missingTicks={}",
-                LINK_TRACE_PREFIX, linkTraceContext(), type,
-                BlockPos.containing(toAbsoluteLinkedPeripheralPos(relativeOffset)), BlockPos.containing(relativeOffset),
-                state.missingTicks);
-    }
 
     private String getMissingLinkedPeripheralKey(Vec3 relativeOffset, int type) {
         BlockPos offset = BlockPos.containing(relativeOffset);
@@ -489,8 +421,6 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
                 absolute.getY() - seat.getY(),
                 absolute.getZ() - seat.getZ()
         );
-        LOGGER.info("{} phase=LEGACY_POSITION_MIGRATED context={} absolute={} offset={}",
-                LINK_TRACE_PREFIX, linkTraceContext(), absolute, BlockPos.containing(migratedOffset));
         return migratedOffset;
     }
 
@@ -509,39 +439,14 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
                 || nbt.contains("Fueltanks", Tag.TAG_LIST)
                 || nbt.contains("Ammoboxes", Tag.TAG_LIST)
                 || nbt.contains("Screens", Tag.TAG_LIST)
-                || nbt.contains("EnemyCannons", Tag.TAG_LIST);
+                || nbt.contains("EnemyCannons", Tag.TAG_LIST)
+                || nbt.contains("EnemyThrusters", Tag.TAG_LIST)
+                || nbt.contains("WheelSuspensions", Tag.TAG_LIST);
     }
 
-    private int getLinkedPeripheralCount() {
-        return linkedThrusters.size() + linkedWeapons.size() + linkedShields.size() + linkedTurrets.size()
-                + linkedBatteries.size() + linkedFuelTanks.size() + linkedAmmoboxes.size()
-                + linkedScreens.size() + linkedEnemyCannons.size();
-    }
 
-    private String linkedPeripheralSummary() {
-        return "thrusters=" + linkedThrusters.size()
-                + ",weapons=" + linkedWeapons.size()
-                + ",shields=" + linkedShields.size()
-                + ",turrets=" + linkedTurrets.size()
-                + ",batteries=" + linkedBatteries.size()
-                + ",fuelTanks=" + linkedFuelTanks.size()
-                + ",ammoBoxes=" + linkedAmmoboxes.size()
-                + ",screens=" + linkedScreens.size()
-                + ",enemyCannons=" + linkedEnemyCannons.size();
-    }
 
-    private String linkTraceContext() {
-        String levelName = level == null
-                ? "unbound"
-                : level.dimension().location() + "/" + level.getClass().getSimpleName();
-        return levelName + "@" + getBlockPos();
-    }
 
-    private void traceLinkState(String phase, boolean clientPacket, int previousCount, CompoundTag nbt) {
-        LOGGER.info("{} phase={} context={} clientPacket={} previousCount={} formatRelative={} totals={} keys={}",
-                LINK_TRACE_PREFIX, phase, linkTraceContext(), clientPacket, previousCount,
-                nbt.getBoolean(LINKED_PERIPHERAL_POSITION_FORMAT_TAG), linkedPeripheralSummary(), nbt.getAllKeys());
-    }
 
     private static class MissingLinkedPeripheralState {
         private int missingTicks;

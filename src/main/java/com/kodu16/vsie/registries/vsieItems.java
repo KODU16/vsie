@@ -7,6 +7,7 @@ import com.kodu16.vsie.content.item.HUD.targetframe_ally;
 import com.kodu16.vsie.content.item.HUD.targetframe_enemy;
 import com.kodu16.vsie.content.item.HUD.targetframe_enemy_locked;
 import com.kodu16.vsie.content.aeroie_custom.CustomDevicePlacerItem;
+import com.kodu16.vsie.content.aeroie_custom.CustomTurretTerminalItem;
 import com.kodu16.vsie.content.aeroie_custom.export.RegionObjExportToolItem;
 import com.kodu16.vsie.content.item.IFF.iff;
 import com.kodu16.vsie.content.item.linker.linker;
@@ -24,6 +25,9 @@ import net.minecraft.world.item.Item;
 
 public class vsieItems {
     public static final CreateRegistrate REGISTRATE = vsie.registrate();
+    // Save-local structures never enter the reusable custom-device asset library.
+    public static final ItemEntry<com.kodu16.vsie.content.worldobj.WorldObjToolItem> WORLD_OBJ_TOOL =
+            REGISTRATE.item("world_obj_tool", com.kodu16.vsie.content.worldobj.WorldObjToolItem::new).register();
     public static void register() {} //Loads this class
 
     public static final ItemEntry<testItem> TEST_ITEM = REGISTRATE.item("test_item", testItem::new).register();
@@ -46,10 +50,16 @@ public class vsieItems {
     public static final ItemEntry<Item> COMPUTRONIC_SUBSTRATE = REGISTRATE.item("computronic_substrate", Item::new).register();
     public static final ItemEntry<Item> METALIC_MICROLATTICE = REGISTRATE.item("metalic_microlattice", Item::new).register();
     public static final ItemEntry<Item> SILICON_CARBIDE = REGISTRATE.item("silicon_carbide", Item::new).register();
-    // Function: authoring is command-only; this reusable item selects and places any AeroIE custom definition.
+    // Survival components hold their own definitions and stack only with identical components.
+    public static final ItemEntry<com.kodu16.vsie.content.aeroie_custom.CustomDevicePartItem> CUSTOM_DEVICE_PART =
+            REGISTRATE.item("custom_device_part", com.kodu16.vsie.content.aeroie_custom.CustomDevicePartItem::new).register();
+    // Function: this reusable item selects and places any AeroIE custom definition.
     public static final ItemEntry<CustomDevicePlacerItem> CUSTOM_DEVICE_PLACER =
             REGISTRATE.item("custom_turret_placer", CustomDevicePlacerItem::new).register();
-    // Function: the stick-styled region tool persists both selected corners on its own item NBT.
+    // The dedicated terminal icon identifies the editor entry shared with the authoring command.
+    public static final ItemEntry<CustomTurretTerminalItem> CUSTOM_TURRET_TERMINAL =
+            REGISTRATE.item("custom_turret_terminal", CustomTurretTerminalItem::new).register();
+    // The survey-scanner tool persists both selected region corners on its own item NBT.
     public static final ItemEntry<RegionObjExportToolItem> REGION_OBJ_EXPORT_TOOL =
             REGISTRATE.item("region_obj_export_tool", RegionObjExportToolItem::new).register();
 }

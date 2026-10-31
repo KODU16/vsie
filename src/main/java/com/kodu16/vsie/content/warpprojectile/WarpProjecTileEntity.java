@@ -1,11 +1,13 @@
 package com.kodu16.vsie.content.warpprojectile;
 
 import com.kodu16.vsie.network.fx.FxPositionS2CPacket;
+import com.kodu16.vsie.foundation.projectile.ProjectileFlightManager;
+import com.kodu16.vsie.foundation.projectile.CachedFlightProjectile;
 import com.kodu16.vsie.registries.ModNetworking;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
+import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
 import com.lowdragmc.photon.client.fx.FX;
 import com.lowdragmc.photon.client.fx.FXHelper;
-import net.minecraft.core.SectionPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -21,10 +23,8 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
-import rbasamoyai.ritchiesprojectilelib.RPLTags;
-import rbasamoyai.ritchiesprojectilelib.RitchiesProjectileLib;
 
-public class WarpProjecTileEntity extends Projectile {
+public class WarpProjecTileEntity extends Projectile implements CachedFlightProjectile {
     public static final double SPEED_PER_TICK = 3.0D;
     private static final double MIN_TRAVEL_DISTANCE = 1.0D;
     private static final float WARP_PROJECTILE_DEFAULT_RADIUS = 1.0F;
@@ -62,6 +62,28 @@ public class WarpProjecTileEntity extends Projectile {
         return Math.max(1, (int) Math.ceil(Math.max(MIN_TRAVEL_DISTANCE, travelDistance) / SPEED_PER_TICK));
     }
 
+    @Override public com.kodu16.vsie.foundation.projectile.ManagedProjectile managedFlight() {
+        // Visual-only travel remains independent of terrain and native entity sections.
+        double distance = Math.max(MIN_TRAVEL_DISTANCE,entityData.get(TRAVEL_DISTANCE));
+        var state = new com.kodu16.vsie.foundation.projectile.ManagedProjectile(getUUID(), (ServerLevel)level(), getType(),
+                com.kodu16.vsie.foundation.projectile.ManagedProjectile.Kind.WARP, position(), getDeltaMovement(),
+                tickCount, Math.max(tickCount+1,lifeTicksForDistance(distance-traveledDistance)+tickCount), managedData());
+        state.range = distance; state.traveled = traveledDistance;
+        state.sourceSize = Math.max(MIN_TRAVEL_DISTANCE,entityData.get(FX_SOURCE_SIZE));
+        state.eyeHeight = getEyeHeight(); state.fxStart = 1; state.fxEnd = Integer.MAX_VALUE;
+        state.effects = photonEffects(); return state;
+    }
+    @Override public net.minecraft.nbt.CompoundTag managedData() {
+        var data = new net.minecraft.nbt.CompoundTag();
+        data.putFloat("TravelDistance",entityData.get(TRAVEL_DISTANCE));
+        data.putFloat("SourceSize",entityData.get(FX_SOURCE_SIZE)); return data;
+    }
+    @Override public void restoreManaged(net.minecraft.nbt.CompoundTag data, int age) {
+        tickCount = age; entityData.set(TRAVEL_DISTANCE,data.getFloat("TravelDistance"));
+        entityData.set(FX_SOURCE_SIZE,data.getFloat("SourceSize"));
+    }
+    @Override public void managedHit(net.minecraft.world.phys.HitResult hit) { }
+
     @Override
     public boolean shouldRenderAtSqrDistance(double distance) {
         // Function: warp projectile is a ship-scale FX anchor, so render distance sliders must not hide it.
@@ -76,7 +98,8 @@ public class WarpProjecTileEntity extends Projectile {
 
     @Override
     public void tick() {
-        super.tick();
+        if (!ProjectileFlightManager.isDetached(this)) super.tick();
+        if (!this.level().isClientSide()) ProjectileFlightManager.beginTick(this);
         this.noPhysics = true;
         this.setNoGravity(true);
 
@@ -91,10 +114,14 @@ public class WarpProjecTileEntity extends Projectile {
         }
 
         Vec3 movement = movementForRemainingDistance(maxTravelDistance);
+        if (!this.level().isClientSide() && movement.lengthSqr() < 1.0E-10D && tickCount > 20) {
+            this.discard(); // Invalid stationary FX markers must not accumulate in the offscreen registry.
+            return;
+        }
         updateRotationFromVelocity(movement);
-        requestPreciseMotionChunkLoading(movement);
-
-        this.setPos(this.position().add(movement));
+        // Visual-only warp markers also move offscreen without route tickets; they retain pass-through behavior.
+        if (this.level().isClientSide()) this.setPos(this.position().add(movement));
+        else ProjectileFlightManager.move(this,this.position().add(movement));
         this.traveledDistance += movement.length();
 
         if (!this.level().isClientSide() && this.traveledDistance >= maxTravelDistance - 1.0E-6D) {
@@ -119,74 +146,22 @@ public class WarpProjecTileEntity extends Projectile {
         return constantMovement;
     }
 
-    private void requestPreciseMotionChunkLoading(Vec3 movement) {
-        if (!(this.level() instanceof ServerLevel serverLevel) || movement.lengthSqr() < 1.0E-10D) {
-            return;
-        }
-        if (!this.getType().is(RPLTags.PRECISE_MOTION)) {
-            return;
-        }
-
-        // Function: precise-motion warp projectiles must queue the chunks they are about to enter before the next server tick.
-        queueChunksAlongPath(serverLevel, this.position(), this.position().add(movement));
-    }
-
-    private void queueChunksAlongPath(ServerLevel level, Vec3 from, Vec3 to) {
-        double dx = to.x - from.x;
-        double dz = to.z - from.z;
-        int chunkX = SectionPos.blockToSectionCoord(Mth.floor(from.x));
-        int chunkZ = SectionPos.blockToSectionCoord(Mth.floor(from.z));
-        int endChunkX = SectionPos.blockToSectionCoord(Mth.floor(to.x));
-        int endChunkZ = SectionPos.blockToSectionCoord(Mth.floor(to.z));
-
-        queueChunk(level, chunkX, chunkZ);
-        if (chunkX == endChunkX && chunkZ == endChunkZ) {
-            return;
-        }
-        if (Math.abs(dx) < 1.0E-10D && Math.abs(dz) < 1.0E-10D) {
-            queueChunk(level, endChunkX, endChunkZ);
-            return;
-        }
-
-        int stepX = Integer.compare(endChunkX, chunkX);
-        int stepZ = Integer.compare(endChunkZ, chunkZ);
-        double nextX = stepX == 0 ? Double.POSITIVE_INFINITY : firstChunkBoundaryT(from.x, dx, chunkX, stepX);
-        double nextZ = stepZ == 0 ? Double.POSITIVE_INFINITY : firstChunkBoundaryT(from.z, dz, chunkZ, stepZ);
-        double deltaX = stepX == 0 ? Double.POSITIVE_INFINITY : 16.0D / Math.abs(dx);
-        double deltaZ = stepZ == 0 ? Double.POSITIVE_INFINITY : 16.0D / Math.abs(dz);
-
-        while (chunkX != endChunkX || chunkZ != endChunkZ) {
-            boolean advanceX = nextX <= nextZ;
-            boolean advanceZ = nextZ <= nextX;
-            if (advanceX) {
-                chunkX += stepX;
-                nextX += deltaX;
-            }
-            if (advanceZ) {
-                chunkZ += stepZ;
-                nextZ += deltaZ;
-            }
-            queueChunk(level, chunkX, chunkZ);
-        }
-    }
-
-    private void queueChunk(ServerLevel level, int chunkX, int chunkZ) {
-        RitchiesProjectileLib.queueForceLoad(level, chunkX, chunkZ);
-    }
-
-    private double firstChunkBoundaryT(double start, double delta, int chunk, int step) {
-        double boundary = step > 0 ? (chunk + 1) * 16.0D : chunk * 16.0D;
-        return (boundary - start) / delta;
-    }
-
     private void startLifecycleFx(FX fx, double maxTravelDistance) {
         float scale = Math.max(0.01F, (float) (maxTravelDistance * 0.1D / WARP_PROJECTILE_DEFAULT_RADIUS));
-        var effect = new EntityEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
+        var effect = new ProjectileEffectExecutor(fx, this.level(), this, EntityEffectExecutor.AutoRotate.XROT);
         // Function: match bullet lifecycle FX playback while scaling the authored radius to the source sublevel bounds.
         effect.setScale(new Vector3f(scale, scale, scale));
         effect.setForcedDeath(false);
         effect.setAllowMulti(true);
         effect.start();
+    }
+
+    @Override
+    public java.util.List<com.kodu16.vsie.foundation.projectile.ProjectileFxSpec> photonEffects() {
+        // Preserve ship-size scaling for warp anchors streamed outside loaded chunks.
+        float size = (float) Math.max(MIN_TRAVEL_DISTANCE, entityData.get(FX_SOURCE_SIZE));
+        return java.util.List.of(new com.kodu16.vsie.foundation.projectile.ProjectileFxSpec(
+                WARP_PROJECTILE_FX, Math.max(0.01F, size * 0.1F / WARP_PROJECTILE_DEFAULT_RADIUS), 0, 0, 0));
     }
 
     private void playFinalFx(double maxTravelDistance) {
@@ -236,8 +211,20 @@ public class WarpProjecTileEntity extends Projectile {
     }
 
     @Override
+    public boolean shouldBeSaved() {
+        // Transient markers are owned by the flight manager outside entity-ticking chunks.
+        return false;
+    }
+
+    @Override
+    public void remove(Entity.RemovalReason reason) {
+        ProjectileFlightManager.untrack(this);
+        super.remove(reason);
+    }
+
+    @Override
     protected void onHitEntity(EntityHitResult result) {
-        // Function: warp projectiles are visual/loader markers and must not expire from entity collision.
+        // Function: warp projectiles are visual markers and must not expire from entity collision.
     }
 
     @Override

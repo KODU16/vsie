@@ -3,6 +3,7 @@ package com.kodu16.vsie.network.aeroie_custom;
 import com.kodu16.vsie.content.aeroie_custom.CustomDeviceDefinition;
 import com.kodu16.vsie.content.aeroie_custom.CustomDevicePlacerItem;
 import com.kodu16.vsie.vsie;
+import com.kodu16.vsie.content.aeroie_custom.CustomTerminalPermissions;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -39,6 +40,8 @@ public record SelectCustomDeviceC2SPacket(InteractionHand hand, String definitio
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
+            // Never accept a client-supplied device definition from a non-operator.
+            if (!CustomTerminalPermissions.check(player)) return;
             ItemStack stack = player.getItemInHand(packet.hand);
             if (!(stack.getItem() instanceof CustomDevicePlacerItem)) {
                 return;

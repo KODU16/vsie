@@ -1,0 +1,23 @@
+{
+  "name": "03 · Create Your First Model",
+  "icon": "vsie:custom_turret_terminal",
+  "category": "vsie:custom_system",
+  "sortnum": 3,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Open the Editor",
+      "text": "Open the editor with the custom terminal. Choose New, then Turret, Weapon, Thruster, or Decoration. The type determines available settings and functional bones. Decoration is useful for practicing import and transforms. Display names are for readers; IDs distinguish definitions, so use a different ID for each distinct device."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Bind Visible Parts",
+      "text": "Select an ordinary component bone and bind its OBJ package. Add component bones and choose parents as needed. Functional groups handle motion or emission; model parts can be attached beneath them. On load or model change, the preview centers and fits the geometry with its direction indicator pointing down-right."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Bind Visible Parts",
+      "text": "Verify visibility and orientation before configuring behavior."
+    }
+  ]
+}

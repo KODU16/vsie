@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "vsie:block/enemy_thruster"
+    },
+    "facing=east": {
+      "model": "vsie:block/enemy_thruster",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "vsie:block/enemy_thruster",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "vsie:block/enemy_thruster",
+      "y": 270
+    },
+    "facing=up": {
+      "model": "vsie:block/enemy_thruster",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "vsie:block/enemy_thruster",
+      "x": 90
+    }
+  }
+}

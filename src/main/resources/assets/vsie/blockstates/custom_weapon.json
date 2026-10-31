@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "vsie:block/custom_device_anchor"
+    }
+  }
+}

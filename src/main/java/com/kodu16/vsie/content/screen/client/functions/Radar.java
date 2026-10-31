@@ -69,7 +69,19 @@ public class Radar {
             int radarColor = radarColor(screen, slug);
 
             drawSquare(poseStack, px, py, RADAR_TARGET_MARKER_HALF_SIZE, radarColor);
-            renderShipLabel(poseStack, bufferSource, font, displayName(slug), px, py + RADAR_LABEL_OFFSET_Y, radarColor);
+            // Radar uses the same compact rows as the world HUD, including actual 3D distance.
+            var spawnerLabel = com.kodu16.vsie.integration.spawner.SpawnerShipLabel.from(shipData);
+            if (spawnerLabel == null) {
+                renderShipLabel(poseStack, bufferSource, font, displayName(slug), px, py + RADAR_LABEL_OFFSET_Y, radarColor);
+            } else {
+                double dy = toDouble(shipData.get("y")) - seatWorldPos.y;
+                double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                float rowY = py + RADAR_LABEL_OFFSET_Y;
+                for (String row : spawnerLabel.lines(distance, slug)) {
+                    renderShipLabel(poseStack, bufferSource, font, row, px, rowY, radarColor);
+                    rowY += (font.lineHeight + 2) * RADAR_TEXT_SCALE;
+                }
+            }
         }
     }
 

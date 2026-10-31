@@ -19,12 +19,32 @@ import com.kodu16.vsie.content.controlseat.ActiveWeaponHudInfo;
 
 
 public class ControlSeatServerData {
+    // Per-pilot rate settings are transient and replaced by each validated input packet.
+    public volatile com.kodu16.vsie.content.controlseat.SeatSteeringSettings steeringSettings =
+            com.kodu16.vsie.content.controlseat.SeatSteeringSettings.DEFAULT;
+    // Seat-scoped coupling preferences are authoritative on the server.
+    public final com.kodu16.vsie.content.controlseat.ControlSeatCoupling coupling = new com.kodu16.vsie.content.controlseat.ControlSeatCoupling();
+
+    public void applyCoupledAssists() {
+        isforceassiston=coupling.forceAssist(isforceassiston,isForceAssistSuppressedByAccelerator);
+        istorqueassiston=coupling.torqueAssist(istorqueassiston);
+    }
+
+    public void tickCoupling(long tick) {
+        if (isWarpPreparing || hasPendingWarpTeleport) {
+            coupling.clearInput();
+            setThrottle(0);
+        } else setThrottle(coupling.tickThrottle(getThrottle(),tick));
+        applyCoupledAssists();
+    }
     public volatile List<BlockPos> thrusterpositionslist = new ArrayList<>();
     public volatile Vec3 force =  new Vec3(0,0,0);
     public volatile Vec3 torque = new Vec3(0,0,0);
     public volatile int throttle = 0;
 
     public volatile Player player = null;
+    // Keeps control-seat state alive while an external dimension transfer rebuilds the mount.
+    public volatile boolean externalPassengerRestorePending = false;
     //Direction in ship space. Expected to be normalized
     private volatile Vec3i directionForward;
     private volatile Vec3i directionUp;
@@ -164,6 +184,10 @@ public class ControlSeatServerData {
         this.player = player;
     }
 
+    public boolean isExternalPassengerRestorePending() {
+        return externalPassengerRestorePending;
+    }
+
     public Vec3i getDirectionForward() {
         return directionForward;
     }
@@ -238,12 +262,15 @@ public class ControlSeatServerData {
 
 
     public void clearSeatOccupantState() {
+        steeringSettings = com.kodu16.vsie.content.controlseat.SeatSteeringSettings.DEFAULT;
+        coupling.clearInput();
         this.torque = new Vec3(0,0,0);
         this.force = new Vec3(0,0,0);
         this.throttle = 0;
         this.player = null;
         this.isfiring = false;
         this.isForceAssistSuppressedByAccelerator = false;
+        applyCoupledAssists();
         clearWarpPreparation();
     }
 

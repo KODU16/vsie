@@ -43,9 +43,10 @@ final class CustomFxSelectScreen extends CrispScreen {
         int height = Math.min(260, this.height - 30);
         int left = (this.width - width) / 2;
         int top = (this.height - height) / 2;
-        graphics.fill(left - 2, top - 2, left + width + 2, top + height + 2, 0xAA87CEFA);
-        graphics.fill(left, top, left + width, top + height, PANEL);
-        graphics.fill(left, top, left + width, top + 24, FRAME);
+        // The shared sprite supplies the outer border.
+        // Opaque, resizable editor framing.
+        CustomEditorTheme.panel(graphics, left, top, width, height);
+        CustomEditorTheme.strip(graphics, left + 4, top + 4, left + width - 4, top + 24);
         graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_editor.fx_select"),
                 left + 8, top + 8, ACCENT, false);
         graphics.drawString(font, Component.literal(CustomFxResources.root().toString()),
@@ -70,14 +71,15 @@ final class CustomFxSelectScreen extends CrispScreen {
                 Component.translatable("screen.vsie.custom_turret_editor.fx_clear"), false);
         drawButton(graphics, left + width - 86, top + height - 44, 76, 20,
                 Component.translatable("screen.vsie.custom_turret_editor.fx_bind"), !files.isEmpty());
-        super.render(graphics, mouseX, mouseY, partialTick);
+        // Avoid painting the background twice over this modal.
+        for (var widget : renderables) widget.render(graphics, mouseX, mouseY, partialTick);
     }
 
     private void drawButton(GuiGraphics graphics, int x, int y, int width, int height,
                             Component label, boolean active) {
-        graphics.fill(x, y, x + width, y + height, active ? 0xFF4F86A0 : 0xFF565B61);
-        graphics.fill(x, y + height - 2, x + width, y + height, ACCENT);
-        graphics.drawCenteredString(font, label, x + width / 2, y + 6, TEXT);
+        // Texture, colour and label placement share the same physical press state.
+        CustomEditorTheme.buttonWithLabel(graphics, net.minecraft.client.Minecraft.getInstance().font,
+                label, x, y, width, height, active);
     }
 
     @Override

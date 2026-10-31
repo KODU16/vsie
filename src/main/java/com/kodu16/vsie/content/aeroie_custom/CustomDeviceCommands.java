@@ -26,6 +26,12 @@ public final class CustomDeviceCommands {
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("aeroie")
                 .requires(source -> source.hasPermission(2))
+                // Operators can rescan newly copied ZIPs without restarting or reconnecting everyone.
+                .then(Commands.literal("sync_custom_library").executes(context -> {
+                    com.kodu16.vsie.content.aeroie_custom.sync.ServerLibrarySync.refresh(context.getSource().getServer());
+                    context.getSource().sendSuccess(() -> Component.translatable("message.vsie.server_library.refresh"), false);
+                    return Command.SINGLE_SUCCESS;
+                }))
                 .then(Commands.literal("refresh_custom_devices")
                         .executes(context -> refresh(context.getSource(), DEFAULT_REFRESH_RADIUS))
                         .then(Commands.argument("radius", IntegerArgumentType.integer(1, MAX_REFRESH_RADIUS))

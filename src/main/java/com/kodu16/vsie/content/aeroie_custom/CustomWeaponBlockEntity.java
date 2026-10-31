@@ -37,6 +37,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     private double[] laserDistances = new double[]{0.0D};
     private int pendingVolleyIndex;
     private int pendingVolleyDelay;
+    private int fireAnimationSequence, observedFireAnimationSequence;
 
     public CustomWeaponBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
         super(typeIn, pos, state);
@@ -123,6 +124,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         }
         if (isEnergyWeapon()) {
             fireEnergyBeams(serverLevel);
+            queueFireAnimation();
         } else {
             beginProjectileVolley(serverLevel);
         }
@@ -144,7 +146,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     }
 
     public void setFirePoint(int index, Vector3d firepoint, Vector3d direction) {
-        if (index < 1 || index > definition.firepointCount || firepoint == null
+        if (index < 1 || index > definition.effectiveFirepointCount() || firepoint == null
                 || !Double.isFinite(firepoint.x) || !Double.isFinite(firepoint.y) || !Double.isFinite(firepoint.z)) {
             return;
         }
@@ -167,7 +169,8 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         if (direction.lengthSqr() <= 1.0E-8D) {
             return;
         }
-        for (int index = 1; index <= definition.firepointCount; index++) {
+        // Zero authored points use a single emitter at the model origin.
+        for (int index = 1; index <= definition.effectiveFirepointCount(); index++) {
             Vec3 firepoint = resolveFirepointWorld(index);
             if (firepoint == null) {
                 laserDistances[index - 1] = 0.0D;
@@ -184,6 +187,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
             return;
         }
         launchProjectile(serverLevel, 1);
+        queueFireAnimation();
         if (definition.firepointCount > 1) {
             pendingVolleyIndex = 2;
             pendingVolleyDelay = definition.firepointIntervalTicks;
@@ -203,7 +207,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         }
         launchProjectile(serverLevel, pendingVolleyIndex);
         pendingVolleyIndex++;
-        if (pendingVolleyIndex > definition.firepointCount) {
+        if (pendingVolleyIndex > definition.effectiveFirepointCount()) {
             clearPendingVolley();
         } else {
             pendingVolleyDelay = definition.firepointIntervalTicks;
@@ -223,12 +227,13 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         // Function: non-energy custom weapons fire the same definition-configured projectile as custom turrets.
         CustomTurretProjectileEntity projectile =
                 new CustomTurretProjectileEntity(vsieEntities.CUSTOM_TURRET_PROJECTILE.get(), serverLevel);
-        projectile.configure(definition);
+        projectile.configure(definition, getBlockPos());
         projectile.setPos(firepoint);
         projectile.setLaunchSubLevel(ServerShipUtils.getSubLevelAtBlockPos(serverLevel, getBlockPos()));
         projectile.setPreciseLaunchVelocity(direction);
         projectile.setBreaksBlocksEnabled(breaksBlocksEnabled());
-        serverLevel.addFreshEntity(projectile);
+        // Capture custom mechanics and FX once; do not retain a native entity during flight.
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(projectile);
     }
 
     private void playPointFx(int firepointIndex, Vec3 firepoint) {
@@ -269,6 +274,13 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     private @Nullable Vec3 resolveFirepointWorld(int index) {
         Vector3d sampled = sampledFirepoints.get(index);
         Level level = getLevel();
+        // Origin fallback is server-computed, so firing does not require an observing client.
+        if (definition.usesOriginFirepoint() && index == 1) {
+            org.joml.Vector3f origin = CustomDevicePointTransform.modelOrigin(definition,
+                    getBlockState().getValue(CustomWeaponBlock.FACING).getSerializedName());
+            sampled = new Vector3d(getBlockPos().getX() + (double) origin.x,
+                    getBlockPos().getY() + (double) origin.y, getBlockPos().getZ() + (double) origin.z);
+        }
         if (sampled == null || level == null) {
             return null;
         }
@@ -278,8 +290,8 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     }
 
     private void ensureLaserDistanceSize() {
-        if (laserDistances.length != definition.firepointCount) {
-            laserDistances = new double[definition.firepointCount];
+        if (laserDistances.length != definition.effectiveFirepointCount()) {
+            laserDistances = new double[definition.effectiveFirepointCount()];
         }
     }
 
@@ -307,10 +319,35 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         return "custom_weapon";
     }
 
+    /** Sync one firing pulse per volley using the existing block entity update. */
+    private void queueFireAnimation() {
+        if (definition.fireAnimation.isBlank()) return;
+        fireAnimationSequence++;
+        setChanged(); sendData();
+    }
+
+    @Override public void registerControllers(software.bernie.geckolib.animation.AnimatableManager.ControllerRegistrar controllers) {
+        controllers.add(new software.bernie.geckolib.animation.AnimationController<>(this, "custom_fire", 0, state -> {
+            if (definition.fireAnimation.isBlank()) return software.bernie.geckolib.animation.PlayState.STOP;
+            if (observedFireAnimationSequence != fireAnimationSequence) {
+                observedFireAnimationSequence = fireAnimationSequence;
+                // Successive shots restart the selected clip even when its name is unchanged.
+                state.getController().forceAnimationReset();
+                // Native loop/hold flags cannot turn a single firing pulse into endless playback.
+                state.setAnimation(software.bernie.geckolib.animation.RawAnimation.begin().then(definition.fireAnimationName,
+                        software.bernie.geckolib.animation.Animation.LoopType.PLAY_ONCE));
+                return software.bernie.geckolib.animation.PlayState.CONTINUE;
+            }
+            return state.getController().getCurrentRawAnimation() == null || state.getController().hasAnimationFinished()
+                    ? software.bernie.geckolib.animation.PlayState.STOP : software.bernie.geckolib.animation.PlayState.CONTINUE;
+        }));
+    }
+
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
         tag.putString(DEFINITION_TAG, definitionJson);
+        tag.putInt("CustomFireAnimationSequence", fireAnimationSequence);
         ensureLaserDistanceSize();
         for (int index = 0; index < laserDistances.length; index++) {
             tag.putDouble(LASER_DISTANCE_PREFIX + (index + 1), laserDistances[index]);
@@ -320,6 +357,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     @Override
     protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
+        fireAnimationSequence = tag.getInt("CustomFireAnimationSequence");
         if (tag.contains(DEFINITION_TAG)) {
             try {
                 setDefinitionJson(tag.getString(DEFINITION_TAG));

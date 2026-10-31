@@ -1,5 +1,6 @@
 package com.kodu16.vsie.content.misc.enemy_cannon;
 
+import com.kodu16.vsie.foundation.RelativeBlockPosNbt;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -20,9 +21,15 @@ import org.jetbrains.annotations.Nullable;
 
 public class EnemyCannonBlockEntity extends BlockEntity implements MenuProvider, IItemHandlerModifiable {
     public static final int MIN_CHARGE_COUNT = 1;
-    public static final int MAX_CHARGE_COUNT = 64;
+    public static final int MAX_CHARGE_COUNT = Integer.MAX_VALUE;
     public static final int MIN_COOLDOWN_TICKS = 1;
-    public static final int MAX_COOLDOWN_TICKS = 72000;
+    public static final int MAX_COOLDOWN_TICKS = Integer.MAX_VALUE;
+
+    // Each weapon persists its own launch speed and lifetime; old saves use current steel defaults.
+    private double projectileSpeed = EnemyWeaponBallistics.defaultSpeed();
+    private int projectileLifetimeTicks = EnemyWeaponBallistics.defaultLifetime();
+    public double getProjectileSpeed() { return projectileSpeed; }
+    public int getProjectileLifetimeTicks() { return projectileLifetimeTicks; }
 
     private BlockPos linkedEnemyCorePos = BlockPos.ZERO;
     private final ItemStackHandler projectileInventory = new ItemStackHandler(1) {
@@ -71,7 +78,9 @@ public class EnemyCannonBlockEntity extends BlockEntity implements MenuProvider,
         return cooldownTicks;
     }
 
-    public void applySettings(int chargeCount, int cooldownTicks) {
+    public void applySettings(int chargeCount, int cooldownTicks, double projectileSpeed, int projectileLifetimeTicks) {
+        this.projectileSpeed = EnemyWeaponBallistics.speedOrDefault(projectileSpeed);
+        this.projectileLifetimeTicks = Math.max(1, projectileLifetimeTicks);
         this.chargeCount = Math.clamp(chargeCount, MIN_CHARGE_COUNT, MAX_CHARGE_COUNT);
         this.cooldownTicks = Math.clamp(cooldownTicks, MIN_COOLDOWN_TICKS, MAX_COOLDOWN_TICKS);
         setChanged();
@@ -94,9 +103,10 @@ public class EnemyCannonBlockEntity extends BlockEntity implements MenuProvider,
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
-        linkedEnemyCorePos = tag.contains("LinkedEnemyCorePos")
-                ? BlockPos.of(tag.getLong("LinkedEnemyCorePos"))
-                : BlockPos.ZERO;
+        projectileSpeed = EnemyWeaponBallistics.readSpeed(tag);
+        projectileLifetimeTicks = EnemyWeaponBallistics.readLifetime(tag);
+        // Owner-relative links survive Sable plot assembly, relocation and dimension transfers.
+        linkedEnemyCorePos = RelativeBlockPosNbt.read(tag, "LinkedEnemyCorePos", worldPosition, false);
         if (tag.contains("ProjectileInventory")) {
             projectileInventory.deserializeNBT(registries, tag.getCompound("ProjectileInventory"));
         }
@@ -112,9 +122,9 @@ public class EnemyCannonBlockEntity extends BlockEntity implements MenuProvider,
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
-        if (!linkedEnemyCorePos.equals(BlockPos.ZERO)) {
-            tag.putLong("LinkedEnemyCorePos", linkedEnemyCorePos.asLong());
-        }
+        tag.putDouble("ProjectileSpeed", projectileSpeed);
+        tag.putInt("ProjectileLifetimeTicks", projectileLifetimeTicks);
+        RelativeBlockPosNbt.write(tag, "LinkedEnemyCorePos", worldPosition, linkedEnemyCorePos);
         tag.put("ProjectileInventory", projectileInventory.serializeNBT(registries));
         tag.putInt("ChargeCount", chargeCount);
         tag.putInt("CooldownTicks", cooldownTicks);
@@ -128,7 +138,7 @@ public class EnemyCannonBlockEntity extends BlockEntity implements MenuProvider,
 
     @Override
     public @Nullable AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
-        return new EnemyCannonContainerMenu(id, inventory, this, chargeCount, cooldownTicks);
+        return new EnemyCannonContainerMenu(id, inventory, this, chargeCount, cooldownTicks, projectileSpeed, projectileLifetimeTicks);
     }
 
     @Override

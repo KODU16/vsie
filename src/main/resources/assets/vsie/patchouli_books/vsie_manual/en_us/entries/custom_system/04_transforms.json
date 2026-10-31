@@ -1,0 +1,33 @@
+{
+  "name": "04 · Position, Pivot, and Scale",
+  "icon": "minecraft:armor_stand",
+  "category": "vsie:custom_system",
+  "sortnum": 4,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Camera or Model?",
+      "text": "Editor: left-drag empty space to pan, right-drag to orbit, scroll to zoom; dragging a gizmo axis edits the selected bone. Placer preview: left-drag to orbit, right/middle-drag to pan, scroll to zoom. Camera changes affect observation only; transform fields change the saved model."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "The Four Transforms",
+      "text": "Position moves a part; Pivot selects the point it rotates around; Rotation changes its XYZ orientation; Scale changes its XYZ dimensions. Set the pivot before tuning rotation. Align turret pivots with their intended axes. Switch between position and pivot editing or use model-center and ±90° actions."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "The Four Transforms",
+      "text": "Change one axis at a time and inspect the result."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Inspect Important Pivots",
+      "text": "Inspect pivots starts off; click to toggle it. Each yellow marker has two lines: the bone-group identity first, then its function. Markers follow camera and bone transforms without changing the model."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Check Placement First",
+      "text": "For assembled OBJ, root is the placement anchor. Native GeckoLib shows its root bone pivot and placement origin separately. Co-located notes are grouped. Off-screen points dock to the viewport edge; pan or zoom to inspect their actual locations."
+    }
+  ]
+}

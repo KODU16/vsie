@@ -12,7 +12,7 @@
     {
       "type": "patchouli:text",
       "title": "Shield System: Parameter Formulas",
-      "text": "Let k be the total number of Shield Generators. Among all generators linked to the Control Seat, let max be the greatest distance between any two generators and min the smallest:$(br2)Energy used to intercept one projectile: (100*k*max^2)/min. In other words, every generator loses (100*max^2)/min FE per interception.$(br2)Total regeneration rate: max*k*500/tick. While linked batteries have sufficient energy, each non-full generator draws max*500 FE per tick to restore its own energy."
+      "text": "Let k be the total number of Shield Generators. Among all generators linked to the Control Seat, let max be the greatest distance between any two generators and min the smallest:$(br2)Energy used to intercept one projectile: (1000*k*max^2)/(min^2). In other words, every generator loses (1000*max^2)/(min^2) FE per interception.$(br2)Total regeneration rate: max*k*500/tick. While linked batteries have sufficient energy, each non-full generator draws max*500 FE per tick to restore its own energy."
     },
     {
       "type": "patchouli:text",

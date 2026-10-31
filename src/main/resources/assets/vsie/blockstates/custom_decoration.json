@@ -1,10 +1,10 @@
 {
   "variants": {
-    "facing=down": { "model": "vsie:block/gecko_block" },
-    "facing=up": { "model": "vsie:block/gecko_block" },
-    "facing=north": { "model": "vsie:block/gecko_block" },
-    "facing=south": { "model": "vsie:block/gecko_block" },
-    "facing=west": { "model": "vsie:block/gecko_block" },
-    "facing=east": { "model": "vsie:block/gecko_block" }
+    "facing=down": { "model": "vsie:block/custom_device_anchor" },
+    "facing=up": { "model": "vsie:block/custom_device_anchor" },
+    "facing=north": { "model": "vsie:block/custom_device_anchor" },
+    "facing=south": { "model": "vsie:block/custom_device_anchor" },
+    "facing=west": { "model": "vsie:block/custom_device_anchor" },
+    "facing=east": { "model": "vsie:block/custom_device_anchor" }
   }
 }

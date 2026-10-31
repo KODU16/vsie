@@ -373,7 +373,9 @@ public abstract class AbstractHeavyTurretBlockEntity extends AbstractTurretBlock
         // Function: automatic heavy turrets must aim at the enemy ship's current world position, not the last scanned Vec3 snapshot.
         Vec3 updatedTargetPos = getShipAimPoint(targetShip);
         if (updatedTargetPos != null) {
-            this.targetPos = updatedTargetPos;
+            // Refresh from the real position every tick so lead is never accumulated onto old predictions.
+            this.targetPos = getShootLocation(updatedTargetPos,
+                    java.util.List.of(getShipTargetVelocityPerTick(targetShip)), getLevel(), currentworldpos);
         }
     }
 

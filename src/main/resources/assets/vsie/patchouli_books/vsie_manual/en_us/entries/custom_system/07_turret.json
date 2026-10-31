@@ -1,0 +1,18 @@
+{
+  "name": "07 · Configure a Turret",
+  "icon": "vsie:custom_turret_placer",
+  "category": "vsie:custom_system",
+  "sortnum": 7,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Movement and Firing",
+      "text": "Set turret type, firing cooldown, rotation speed, and firepoint interval in Device Properties. Cooldown and interval use ticks: normally 20 ticks is one second. Verify a single muzzle first, then add more. turret handles yaw and cannon handles pitch; align their pivots with the modeled mechanism."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Choose a Weapon Mode",
+      "text": "Energy mode exposes energy use, beam color, and radius. Non-energy mode exposes ammo item ID, speed, damage, explosion radius, lifetime, and projectile scale. Speed is in blocks/second. Ammo IDs need a namespace, such as minecraft:arrow. Start with modest values before increasing damage, fire rate, or blast size."
+    }
+  ]
+}

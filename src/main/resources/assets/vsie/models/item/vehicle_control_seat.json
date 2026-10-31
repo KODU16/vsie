@@ -1,0 +1,6 @@
+{
+  "parent": "vsie:item/control_seat",
+  "textures": {
+    "1": "vsie:icon/vehicle_controlseat"
+  }
+}

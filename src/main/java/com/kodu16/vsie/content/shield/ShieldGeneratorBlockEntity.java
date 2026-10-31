@@ -51,14 +51,16 @@ public class ShieldGeneratorBlockEntity extends SmartBlockEntity {
 
     private class ShieldEnergyStorage extends EnergyStorage {
         private ShieldEnergyStorage() {
-            super(100000, Integer.MAX_VALUE, Integer.MAX_VALUE, 0);
+            // Disable the standard FE receive interface, including callers holding a direct storage reference.
+            super(100000, 0, Integer.MAX_VALUE, 0);
         }
 
-        @Override
-        public int receiveEnergy(int maxReceive, boolean simulate) {
-            // The control seat updates this limit every tick, so apply it at receive time.
-            int dynamicReceive = Math.max(0, ShieldGeneratorBlockEntity.this.maxreceiverate);
-            return super.receiveEnergy(Math.min(maxReceive, dynamicReceive), simulate);
+        private int receiveFromSeat(int requested, boolean simulate) {
+            // The dedicated seat path bypasses the disabled FE input while retaining capacity/rate limits.
+            int received = Math.min(capacity - energy, Math.min(Math.max(0, requested),
+                    Math.max(0, ShieldGeneratorBlockEntity.this.maxreceiverate)));
+            if (!simulate) energy += received;
+            return received;
         }
 
         public void setEnergyStored(int energy) {
@@ -68,27 +70,26 @@ public class ShieldGeneratorBlockEntity extends SmartBlockEntity {
     }
 
     public void tick(Level level, BlockPos pos, BlockState state, ShieldGeneratorBlockEntity be) {
-        if (level.isClientSide || level.getGameTime() % 2 != 0) return;
+        // Prediction must run every tick: a two-tick gap can miss a complete shield crossing.
+        if (level.isClientSide) return;
+        // Linked generators participate in one seat-owned shield, never the legacy local 20-FE interception path.
+        if (!BlockPos.ZERO.equals(linkedcontrolseatpos)) return;
+        // A seat at the origin also owns linked shields; never load its chunk just to check this fallback.
+        if (level.isLoaded(linkedcontrolseatpos) && level.getBlockEntity(linkedcontrolseatpos) instanceof
+                com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity) return;
 
-        Vec3 center = Vec3.atCenterOf(pos);
-        AABB searchBox = ShieldInterception.searchBox(center, RADIUS);
-        level.getEntitiesOfClass(Entity.class, searchBox, ShieldInterception::isCandidate).forEach(entity -> {
-            ShieldInterception.Hit shieldHit = ShieldInterception.findHit(entity, center, RADIUS);
-            if (shieldHit == null) return;
-
-            if(getEnergy().getEnergyStored()>20000)
-            {
-                entity.discard();
-                Vec3 hitDir = shieldHit.normal();
-                Vec3 hitPoint = shieldHit.point();
-                playShieldHitFx((ServerLevel) level, hitPoint, hitDir);
-
-                level.playSound(null, hitPoint.x, hitPoint.y, hitPoint.z,
-                        SoundEvents.RESPAWN_ANCHOR_DEPLETE.value(), SoundSource.BLOCKS,
-                        1.0f, 1.2f + level.random.nextFloat() * 0.4f);
-                getEnergyStorage().extractEnergy(20,false);
-            }
-        });
+        var ship=com.kodu16.vsie.foundation.ServerShipUtils.getSubLevelAtBlockPos(level,pos);
+        Vec3 center=com.kodu16.vsie.foundation.ServerShipUtils.getBlockCenterWorld(ship,pos);
+        Vec3 movement=ShieldInterception.centerMovement(ship,center);
+        java.util.function.Predicate<ShieldInterception.Hit> consume=hit -> {
+            if (getEnergy().getEnergyStored() <= 20000) return false;
+            playShieldHitFx((ServerLevel)level,hit.point(),hit.normal());
+            level.playSound(null,hit.point().x,hit.point().y,hit.point().z,SoundEvents.RESPAWN_ANCHOR_DEPLETE.value(),
+                    SoundSource.BLOCKS,1,1.2F+level.random.nextFloat()*.4F);
+            getEnergyStorage().extractEnergy(20,false); return true;
+        };
+        ShieldProjectileIndex.intercept((ServerLevel)level,center,movement,RADIUS,consume);
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.intercept((ServerLevel)level,center,movement,RADIUS,consume);
     }
 
     private static void playShieldHitFx(ServerLevel level, Vec3 hitPoint, Vec3 normal) {
@@ -110,6 +111,17 @@ public class ShieldGeneratorBlockEntity extends SmartBlockEntity {
                 true,
                 true
         ));
+    }
+
+    /** Only the linked server-side seat may allocate charge; simulation uses the identical acceptance rules. */
+    public int receiveEnergyFromControlSeat(
+            com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity seat, int requested, boolean simulate) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || seat == null || seat.isRemoved()
+                || seat.getLevel() != level || !linkedcontrolseatpos.equals(seat.getBlockPos())) return 0;
+        int received = ((ShieldEnergyStorage)energyStorage).receiveFromSeat(requested, simulate);
+        if (!simulate && received > 0) setChanged();
+        return received;
     }
 
     public IEnergyStorage getEnergyCapability() {

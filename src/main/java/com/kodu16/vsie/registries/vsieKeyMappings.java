@@ -5,6 +5,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import org.lwjgl.glfw.GLFW;
 
@@ -12,6 +13,12 @@ import org.lwjgl.glfw.GLFW;
 @SuppressWarnings("removal")
 @EventBusSubscriber(modid = "vsie", bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public class vsieKeyMappings {
+    // Independent right-hand defaults; normal key settings can rebind all three modes.
+    // Only held authoring tools open this wheel; control-seat Alt keeps its existing camera function.
+    public static final KeyMapping KEY_AUTHORING_WHEEL = new KeyMapping("key.vsie.authoring_wheel", GLFW.GLFW_KEY_LEFT_ALT, "category.vsie");
+    public static final KeyMapping KEY_COUPLE_THROTTLE = new KeyMapping("key.vsie.couple_throttle",GLFW.GLFW_KEY_U,"category.vsie");
+    public static final KeyMapping KEY_COUPLE_TORQUE = new KeyMapping("key.vsie.couple_torque",GLFW.GLFW_KEY_I,"category.vsie");
+    public static final KeyMapping KEY_COUPLE_FORCE = new KeyMapping("key.vsie.couple_force",GLFW.GLFW_KEY_O,"category.vsie");
     public static final KeyMapping KEY_TOGGLE_LOCK = new KeyMapping(
             "key.vsie.toggle_mouse_lock",
             GLFW.GLFW_KEY_LEFT_ALT,
@@ -100,6 +107,10 @@ public class vsieKeyMappings {
 
     @SubscribeEvent
     public static void registerKeyMappings(RegisterKeyMappingsEvent event) {
+        event.register(KEY_AUTHORING_WHEEL);
+        event.register(KEY_COUPLE_THROTTLE);
+        event.register(KEY_COUPLE_TORQUE);
+        event.register(KEY_COUPLE_FORCE);
         event.register(KEY_TOGGLE_LOCK);
         event.register(KEY_THROTTLE);
         event.register(KEY_BRAKE);
@@ -114,7 +125,10 @@ public class vsieKeyMappings {
         event.register(KEY_TOGGLE_TORQUE_ASSIST);
         event.register(KEY_TOGGLE_ANTI_GRAVITY);
         event.register(KEY_TOGGLE_AUTO_LEVEL);
-        event.register(KEY_TOGGLE_DEEPSPACE_HUD);
-        event.register(KEY_ACTIVATE_HYPER_RELAY);
+        // These controls belong to VSIE but are exposed only with DeepSpace installed.
+        if (ModList.get().isLoaded("deepspace")) {
+            event.register(KEY_TOGGLE_DEEPSPACE_HUD);
+            event.register(KEY_ACTIVATE_HYPER_RELAY);
+        }
     }
 }

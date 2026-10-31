@@ -87,9 +87,14 @@ public class TurretDefaultSpinC2SPacket implements CustomPacketPayload {
             ServerLevel level = sender.serverLevel();
             BlockEntity blockEntity = level.getBlockEntity(pkt.pos);
             if (!(blockEntity instanceof AbstractTurretBlockEntity turret)) {
+                // A rejected settings request must be distinguishable from a pose synchronization failure.
+                LOGGER.warn("[AeroIE Rotation] default request found no turret dimension={} pos={} blockEntity={}",
+                        level.dimension().location(), pkt.pos, blockEntity == null ? "null" : blockEntity.getClass().getName());
                 return;
             }
 
+            LOGGER.info("[AeroIE Rotation] default request accepted dimension={} pos={} type={} degrees=[{},{}]",
+                    level.dimension().location(), pkt.pos, turret.getClass().getSimpleName(), pkt.defaultspinx, pkt.defaultspiny);
             turret.modifydefaultspin(pkt.defaultspinx, pkt.defaultspiny);
             // Function: save the turret's automatic targeting window together with its default return angles.
             turret.setAimLimits(pkt.aimLimitMinX, pkt.aimLimitMaxX, pkt.aimLimitMinY, pkt.aimLimitMaxY);

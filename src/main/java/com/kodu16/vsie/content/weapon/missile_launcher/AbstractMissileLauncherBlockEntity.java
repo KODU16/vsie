@@ -113,7 +113,8 @@ public abstract class AbstractMissileLauncherBlockEntity extends AbstractWeaponB
         missile.setPos(spawnpos);
         missile.setInitialDirection(getMissileLaunchDirection(level));
 
-        if (!(level.addFreshEntity(missile) && consumeMissileAmmo())) {
+        // Launch into the independent data table while retaining the existing ammo-success contract.
+        if (!(com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(missile) && consumeMissileAmmo())) {
             missile.discard();
         }
     }

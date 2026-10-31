@@ -48,34 +48,39 @@ public class ThrusterFlameLayer extends GeoRenderLayer<AbstractThrusterBlockEnti
         poseStack.mulPose(Axis.XP.rotationDegrees(270f));
         poseStack.translate(0, 0, 0.2);
 
-        float flameLength = animatable.getRaycastDistance() * 1.5f;
+        renderFlameMesh(poseStack, bufferSource, animatable.getRaycastDistance() * 1.5f,
+                animatable.getflamewidth(), animatable.getBlockPos().asLong(), getRenderTime(animatable, partialTick),
+                SEGMENTS, false);
+    }
+
+    // Share longitudinal fades, deterministic color jitter and buffering with the enemy square nozzle.
+    public static void renderFlameMesh(PoseStack poseStack, MultiBufferSource bufferSource, float flameLength,
+                                       float baseRadius, long seed, float time, int sides, boolean squareRed) {
         VertexConsumer vc = bufferSource.getBuffer(FLAME_RENDER_TYPE);
         float[][] layers = new float[LENGTH_SEGMENTS + 1][];
-        long seed = animatable.getBlockPos().asLong();
-        float time = getRenderTime(animatable, partialTick);
 
         for (int i = 0; i <= LENGTH_SEGMENTS; i++) {
             float t = i / (float) LENGTH_SEGMENTS;
             float z = t * flameLength;
-            float radius = animatable.getflamewidth() + (-0.05f * animatable.getflamewidth()) * t;
+            float radius = squareRed ? baseRadius : baseRadius + (-0.05f * baseRadius) * t;
 
-            float r = lerp(0.4f, 0.3f, t);
-            float g = lerp(0.6f, 0.3f, t);
-            float b = lerp(0.6f, 0.9f, t);
+            float r = squareRed ? lerp(1.0f, 0.7f, t) : lerp(0.4f, 0.3f, t);
+            float g = squareRed ? lerp(0.12f, 0.03f, t) : lerp(0.6f, 0.3f, t);
+            float b = squareRed ? lerp(0.08f, 0.02f, t) : lerp(0.6f, 0.9f, t);
             float a = lerp(0.7f, 0.0f, t);
             // Function: longitudinal color jitter breaks up the solid glow while staying deterministic per thruster.
             float[] color = FlameColorJitter.apply(seed, time, t, r, g, b, a);
 
-            layers[i] = new float[]{z, radius, color[0], color[1], color[2], color[3]};
+            layers[i] = new float[]{z, radius * (squareRed ? (float) Math.sqrt(2) : 1), color[0], color[1], color[2], color[3]};
         }
 
         PoseStack.Pose last = poseStack.last();
         Matrix4f pose = last.pose();
         Matrix3f normal = last.normal();
 
-        for (int seg = 0; seg < SEGMENTS; seg++) {
-            float a1 = seg / (float) SEGMENTS * M_2PI;
-            float a2 = (seg + 1) / (float) SEGMENTS * M_2PI;
+        for (int seg = 0; seg < sides; seg++) {
+            float a1 = seg / (float) sides * M_2PI + (squareRed ? M_2PI / 8 : 0);
+            float a2 = (seg + 1) / (float) sides * M_2PI + (squareRed ? M_2PI / 8 : 0);
 
             float cos1 = (float) Math.cos(a1);
             float sin1 = (float) Math.sin(a1);

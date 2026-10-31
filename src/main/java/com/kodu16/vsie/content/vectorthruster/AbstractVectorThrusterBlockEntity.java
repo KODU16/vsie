@@ -5,6 +5,7 @@ import com.kodu16.vsie.content.thruster.Initialize;
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3d;
+import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import software.bernie.geckolib.animatable.GeoBlockEntity;
 import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
@@ -30,6 +32,7 @@ import java.util.List;
 
 public abstract class AbstractVectorThrusterBlockEntity extends AbstractThrusterBlockEntity implements GeoBlockEntity {
     private static final double EPSILON = 1.0E-6D;
+    // Preserve visibility at low throttle without artificially multiplying flame length.
     private static final float MIN_VISIBLE_FLAME_DISTANCE = 0.06F;
 
     private final AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
@@ -39,7 +42,13 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
     public static SerializableDataTicket<Boolean> VECTOR_THRUSTER_IS_SPINNING;
     public double spinrad = 0.0D;
     public double pitchrad = 0.0D;
-    public static float MAX_GIMBAL_ANGLE = 30;
+    // A wrench can change FACING after the initial coordinate basis was computed.
+    private Direction initializedFacing;
+    // Client interpolation belongs to the block entity, not a renderer-wide position/id map.
+    private VectorThrusterPose renderedPose;
+    private Direction renderedFacing;
+    private Level renderedLevel;
+    public static final float MAX_GIMBAL_ANGLE = VectorThrusterLimits.MAX_ANGLE_DEGREES;
 
     public static long attachedShipId;
 
@@ -63,93 +72,46 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
             return;
         }
 
-        if (!hasInitialized) {
-            BlockPos pos = getBlockPos();
-            BlockState state = level.getBlockState(pos);
-            Initialize.initialize(level, pos, state);
-            hasInitialized = true;
-            return;
-        }
-
         BlockState state = this.getBlockState();
+        Direction facing = state.hasProperty(FACING) ? state.getValue(FACING) : Direction.NORTH;
+        if (!hasInitialized || initializedFacing != facing) {
+            Initialize.initialize(level, getBlockPos(), state);
+            initializedFacing = facing;
+            hasInitialized = true;
+        }
         SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, this.getBlockPos());
         if (!(subLevel instanceof ServerSubLevel serverSubLevel)) {
             applyVisualState(level, state, 0.0D, 0.0D, 0.0D);
             return;
         }
 
-        Vec3 centerOfMassWorld = ServerShipUtils.getCenterOfMassWorld(serverSubLevel);
-        if (centerOfMassWorld == null) {
+        var mass = serverSubLevel.getMassTracker();
+        if (mass == null || mass.isInvalid() || mass.getCenterOfMass() == null) {
             applyVisualState(level, state, 0.0D, 0.0D, 0.0D);
             return;
         }
 
         BlockPos pos = this.getBlockPos();
-        Vec3 thrusterWorldPos = subLevel.logicalPose().transformPosition(new Vec3(
-                pos.getX() + 0.5D,
-                pos.getY() + 0.5D,
-                pos.getZ() + 0.5D
-        ));
-        Vector3d leverArmWorld = new Vector3d(
-                thrusterWorldPos.x() - centerOfMassWorld.x(),
-                thrusterWorldPos.y() - centerOfMassWorld.y(),
-                thrusterWorldPos.z() - centerOfMassWorld.z()
-        );
-
-        Vector3d desiredForce = copyOrZero(thrusterData.getInputforce()).mul(-1);
-        Vector3d desiredTorque = copyOrZero(thrusterData.getInputtorque());
-        Vector3d visualDemand = calculateVisualDemandForce(desiredForce, desiredTorque, leverArmWorld);
-        if (visualDemand.lengthSquared() <= EPSILON) {
-            applyVisualState(level, state, 0.0D, 0.0D, 0.0D);
-            return;
-        }
-
-        Vector3d installedForceAxisWorld = getInstalledForceDirectionWorld(subLevel, state);
-        if (installedForceAxisWorld.lengthSquared() <= EPSILON) {
-            applyVisualState(level, state, 0.0D, 0.0D, 0.0D);
-            return;
-        }
-        installedForceAxisWorld.normalize();
-
-        // Function: directionY matches fixed thrusters and stores the installed thrust direction.
-        Vector3d installedForceDirectionWorld = new Vector3d(installedForceAxisWorld);
-        Vector3d aimForceDirectionWorld = clampToGimbalCone(visualDemand, installedForceDirectionWorld);
-        // Function: the renderer animates the nozzle's local +Y emission axis, not the produced force axis.
-        Vector3d aimNozzleDirectionWorld = new Vector3d(aimForceDirectionWorld).negate();
-        double[] eulerAngle = forceTransform(aimNozzleDirectionWorld, subLevel, thrusterData.getCoordAxis());
-
-        double throttle = calculateThrottleDemand(visualDemand, aimForceDirectionWorld);
-        applyVisualState(level, state, eulerAngle[0], eulerAngle[1], throttle);
-    }
-
-    private Vector3d getInstalledForceDirectionWorld(SubLevel subLevel, BlockState state) {
-        // Function: block FACING is the nozzle direction; produced thrust points the opposite way.
-        Direction facing = state.hasProperty(FACING) ? state.getValue(FACING) : Direction.NORTH;
-        Direction forceDirection = facing.getOpposite();
-        Vector3d localForceDirection = new Vector3d(
-                forceDirection.getStepX(),
-                forceDirection.getStepY(),
-                forceDirection.getStepZ()
-        );
-        return subLevel.logicalPose().transformNormal(localForceDirection, new Vector3d());
-    }
-
-    private double calculateThrottleDemand(Vector3d visualDemand, Vector3d aimForceDirectionWorld) {
-        double selfThrust = getForceCoefficient();
-        if (selfThrust <= EPSILON) {
-            return 0.0D;
-        }
-
-        // Function: match fixed thruster normalization so same-facing vector thrusters share one force demand.
-        double sameFacingThrust = Math.max(thrusterData.getSameFacingMaxThrustSum(), selfThrust);
-        double projectedDemand = Math.max(0.0D, visualDemand.dot(aimForceDirectionWorld));
-        return clamp(projectedDemand / sameFacingThrust, 0.0D, 1.0D);
+        // Subtract in plot space before rotation: large world/plot coordinates and changing ship poses cancel out.
+        Vector3d leverShip = new Vector3d(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5).sub(mass.getCenterOfMass());
+        var pose = serverSubLevel.logicalPose();
+        // AeroIE's incoming visual force is an exhaust demand; convert its sign once at this boundary.
+        var aim = VectorThrusterAim.solve(copyOrZero(thrusterData.getInputforce()).negate(),
+                thrusterData.getInputtorque(),leverShip,new Quaterniond(pose.orientation()),new Vector3d(pose.scale()),
+                thrusterData.getCoordAxis());
+        // Pose projection mixes force and angular impulse; it must not drive throttle or fuel usage.
+        double throttle = VectorThrusterThrottle.calculate(copyOrZero(thrusterData.getInputforce()).negate(),
+                thrusterData.getInputtorque(),leverShip,new Quaterniond(pose.orientation()),new Vector3d(pose.scale()),
+                thrusterData.getCoordAxis(),getForceCoefficient(),thrusterData.getSameFacingMaxThrustSum(),
+                getMaxThrust() > EPSILON ? getTorqueCoefficient()/getMaxThrust() : 0);
+        applyVisualState(level,state,aim.angles().roll(),aim.angles().pitch(),throttle);
     }
 
     private void applyVisualState(Level level, BlockState state, double yaw, double pitch, double throttle) {
         double safeThrottle = clamp(throttle, 0.0D, 1.0D);
-        this.spinrad = yaw;
-        this.pitchrad = pitch;
+        // Limit both mechanical axes, not just the nozzle's combined aiming cone.
+        this.spinrad = VectorThrusterLimits.clampAngle(yaw);
+        this.pitchrad = VectorThrusterLimits.clampAngle(pitch);
         double effectiveThrottle = applyThrottleDemand(safeThrottle);
         float flameDistance = (float) (effectiveThrottle * getMaxFlameDistance());
         // Function: the vector flame renderer ignores sub-0.05 lengths, so preserve visible output for any nonzero throttle.
@@ -157,36 +119,7 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
             flameDistance = Math.max(flameDistance, MIN_VISIBLE_FLAME_DISTANCE);
         }
         updateRaycastDistance(level, state, flameDistance);
-        setAnimData(VECTOR_THRUSTER_YAW, spinrad);
-        setAnimData(VECTOR_THRUSTER_PITCH, pitchrad);
-    }
-
-    private Vector3d calculateVisualDemandForce(Vector3d desiredForce, Vector3d desiredTorque, Vector3d leverArmWorld) {
-        Vector3d demand = new Vector3d(desiredForce);
-        double leverLengthSquared = leverArmWorld.lengthSquared();
-        if (leverLengthSquared > EPSILON && desiredTorque.lengthSquared() > EPSILON) {
-            // Function: convert requested torque into the closest force this offset thruster can visually explain.
-            Vector3d torqueForce = new Vector3d(desiredTorque).cross(leverArmWorld).div(leverLengthSquared);
-            demand.add(torqueForce);
-        }
-        return demand;
-    }
-
-    private Vector3d clampToGimbalCone(Vector3d targetForceWorld, Vector3d installDirectionWorld) {
-        Vector3d targetDirection = new Vector3d(targetForceWorld).normalize();
-        Vector3d baseDirection = new Vector3d(installDirectionWorld).normalize();
-        double maxAngleRad = Math.toRadians(MAX_GIMBAL_ANGLE);
-        double dot = clamp(baseDirection.dot(targetDirection), -1.0D, 1.0D);
-        if (dot >= Math.cos(maxAngleRad)) {
-            return targetDirection;
-        }
-
-        Vector3d tangent = targetDirection.sub(new Vector3d(baseDirection).mul(dot), new Vector3d());
-        if (tangent.lengthSquared() <= EPSILON) {
-            return baseDirection;
-        }
-        tangent.normalize();
-        return baseDirection.mul(Math.cos(maxAngleRad)).add(tangent.mul(Math.sin(maxAngleRad))).normalize();
+        // The existing block-entity update contains both angles and flame length; no competing Gecko pose stream.
     }
 
     private static Vector3d copyOrZero(Vector3d vector) {
@@ -194,6 +127,7 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
     }
 
     private static double clamp(double value, double min, double max) {
+        if (!Double.isFinite(value)) return min;
         return Math.max(min, Math.min(max, value));
     }
 
@@ -235,10 +169,11 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
     protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
         if (tag.contains("rotx")) {
-            this.pitchrad = tag.getDouble("rotx");
+            // Old saves may contain unrestricted angles; clamp them before synchronizing or rendering.
+            this.pitchrad = VectorThrusterLimits.clampAngle(tag.getDouble("rotx"));
         }
         if (tag.contains("roty")) {
-            this.spinrad = tag.getDouble("roty");
+            this.spinrad = VectorThrusterLimits.clampAngle(tag.getDouble("roty"));
         }
     }
 
@@ -248,6 +183,37 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
 
     public double getPitchrad() {
         return this.pitchrad;
+    }
+
+    public VectorThrusterAim.Angles getRenderedNozzleAngles(float partialTick) {
+        Direction facing = getBlockState().hasProperty(FACING) ? getBlockState().getValue(FACING) : Direction.NORTH;
+        if (renderedPose == null) renderedPose = new VectorThrusterPose();
+        if (renderedFacing != facing || renderedLevel != getLevel()) {
+            renderedPose.reset(); renderedFacing = facing; renderedLevel = getLevel();
+        }
+        // Game time naturally freezes when paused; repeated render passes sample the same timestamp.
+        double time = getLevel() == null ? 0 : getLevel().getGameTime()+partialTick;
+        return renderedPose.sample(spinrad,pitchrad,time);
+    }
+
+    @Override protected Vector3d getTrailNozzleDirectionWorld() {
+        // The flame bone and world-space trail use the same smoothed nozzle, never fixed-thruster's opposite axis.
+        var angles = renderedPose == null ? new VectorThrusterAim.Angles(spinrad,pitchrad) : renderedPose.angles();
+        Direction facing = getBlockState().hasProperty(FACING) ? getBlockState().getValue(FACING) : Direction.NORTH;
+        Vector3d nozzle = VectorThrusterAim.installationBasis(facing.getStepX(),facing.getStepY(),facing.getStepZ())
+                .transform(VectorThrusterAim.nozzleDirection(angles.roll(),angles.pitch()));
+        if (getLevel() != null) {
+            SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(getLevel(),getBlockPos());
+            if (ship instanceof ClientSubLevel client) client.renderPose().transformNormal(nozzle);
+            else if (ship != null) ship.logicalPose().transformNormal(nozzle);
+        }
+        return nozzle;
+    }
+
+    @Override public Vec3 getTrailWorldOffset() {
+        // Preserve Sable scale: the guide should have the same world-space length as the rendered flame bone.
+        Vector3d offset = getTrailNozzleDirectionWorld().mul(getTrailOffsetLength());
+        return new Vec3(offset.x,offset.y,offset.z);
     }
 
     @Override
@@ -269,20 +235,7 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
         Vector3d forceInShip = subLevel.logicalPose().transformNormalInverse(forceInWorld);
         // Function: coordAxis stores model axes in ship space, so transpose it to read a ship vector in model space.
         Vector3d forceInModel = new Matrix3d(modelCoordAxis).transpose().transform(forceInShip, new Vector3d());
-        if (forceInModel.lengthSquared() <= EPSILON) {
-            return new double[]{0.0D, 0.0D};
-        }
-        forceInModel.normalize();
-
-        double yaw = Math.atan2(
-                forceInModel.x,
-                forceInModel.z
-        );
-        double pitch = Math.atan2(
-                Math.sqrt(forceInModel.x * forceInModel.x + forceInModel.z * forceInModel.z),
-                forceInModel.y
-        );
-
-        return new double[]{yaw, pitch};
+        // Use the signed -Y nozzle inverse shared with the two-axis renderer.
+        return VectorThrusterAim.nozzleAngles(forceInModel);
     }
 }
