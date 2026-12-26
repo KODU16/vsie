@@ -2,14 +2,21 @@ package com.kodu16.vsie.content.vectorthruster;
 
 import org.joml.Matrix3d;
 import org.joml.Matrix3dc;
+import org.joml.Matrix4d;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
-/** Inverts GeckoLib's RZ(-roll) RY(pi) RX(pi + pitch) nozzle rotations. */
+/** Let It Walk yaw/pitch order, adapted from its +Z jet frame to VSIE's neutral -Y nozzle. */
 public final class VectorThrusterAim {
     private static final double EPSILON = 1E-12;
+    private static final double HALF_PI = Math.PI / 2;
+    private static final double SPINNER_Y = 4.195D / 16;
+    private static final double SPINNER_Z = 0.00001D / 16;
+    private static final double NOZZLE_Y = 6.39588D / 16;
+    private static final double EMITTER_Y = 10.39588D / 16;
+    // Keep the existing accessor/sync format: roll is the jet yaw mapped onto model Z.
     public record Angles(double roll, double pitch) { }
     public record Aim(Angles angles, double projectedDemand) { }
     private static final Aim NEUTRAL = new Aim(new Angles(0,0),0);
@@ -39,11 +46,26 @@ public final class VectorThrusterAim {
         return Double.isFinite(projection) && projection > 0 ? new Aim(new Angles(angles[0],angles[1]),projection) : NEUTRAL;
     }
 
-    /** Exact emitted +Y after the current Gecko spinner/nozzle bone rotations. */
-    public static Vector3d nozzleDirection(double roll, double pitch) {
-        roll = VectorThrusterLimits.clampAngle(roll); pitch = VectorThrusterLimits.clampAngle(pitch);
-        double cosine = Math.cos(pitch);
-        return new Vector3d(-Math.sin(roll)*cosine,-Math.cos(roll)*cosine,Math.sin(pitch));
+    /** Like Let It Walk, transform the nozzle axis without translation and normalize it. */
+    public static Vector3d nozzleDirection(double yaw, double pitch) {
+        return nozzleTransform(yaw, pitch).transformDirection(new Vector3d(0, 1, 0)).normalize();
+    }
+
+    /** The emitter position uses the same transform as its direction, retaining VSIE's authored pivots. */
+    public static Vector3d nozzleOrigin(double yaw, double pitch) {
+        return nozzleTransform(yaw, pitch).transformPosition(new Vector3d(0, EMITTER_Y - NOZZLE_Y, 0));
+    }
+
+    /** Shared model transform: adapt the jet frame once, then apply yaw before local pitch. */
+    private static Matrix4d nozzleTransform(double yaw, double pitch) {
+        yaw = VectorThrusterLimits.clampAngle(yaw);
+        pitch = VectorThrusterLimits.clampAngle(pitch);
+        return new Matrix4d().translate(0, SPINNER_Y - 0.5D, SPINNER_Z)
+                // RX(90) maps Let It Walk's +Z neutral axis to this model's -Y axis.
+                .rotateX(HALF_PI).rotateY(yaw).rotateX(-HALF_PI)
+                // Preserve the mesh's neutral half-turns and the separate spinner/nozzle pivots.
+                .rotateY(Math.PI).translate(0, NOZZLE_Y - SPINNER_Y, -SPINNER_Z)
+                .rotateX(Math.PI - pitch);
     }
 
     private static boolean finite(Vector3dc vector) {
@@ -67,9 +89,10 @@ public final class VectorThrusterAim {
                 || !Double.isFinite(nozzleInModel.z) || nozzleInModel.lengthSquared() < 1.0E-12D) {
             return new double[]{0.0D, 0.0D};
         }
-        // Zero deflection emits along -Y; two signed tilt axes preserve every lateral quadrant.
-        double roll = Math.atan2(-nozzleInModel.x, -nozzleInModel.y);
-        double pitch = Math.atan2(nozzleInModel.z, Math.hypot(nozzleInModel.x, nozzleInModel.y));
-        return new double[]{VectorThrusterLimits.clampAngle(roll), VectorThrusterLimits.clampAngle(pitch)};
+        // Invert the same RX(90) frame adapter before solving Let It Walk's RY(yaw) RX(pitch).
+        Vector3d jetDirection = new Vector3d(nozzleInModel).rotateX(-HALF_PI);
+        double yaw = Math.atan2(jetDirection.x, jetDirection.z);
+        double pitch = Math.atan2(-jetDirection.y, Math.hypot(jetDirection.x, jetDirection.z));
+        return new double[]{VectorThrusterLimits.clampAngle(yaw), VectorThrusterLimits.clampAngle(pitch)};
     }
 }

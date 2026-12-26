@@ -349,6 +349,7 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
             shipData.put("spawnerShip", Boolean.TRUE.equals(rawShipData.get("spawnerShip")));
             shipData.put("shipName", stringValue(rawShipData.get("shipName")));
             shipData.put("shipModel", stringValue(rawShipData.get("shipModel")));
+            shipData.put("contactType", stringValue(rawShipData.get("contactType")));
             shipData.put("x", toDouble(rawShipData.get("x")));
             shipData.put("y", toDouble(rawShipData.get("y")));
             shipData.put("z", toDouble(rawShipData.get("z")));
@@ -373,6 +374,7 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
             shipTag.putBoolean("SpawnerShip", Boolean.TRUE.equals(rawShipData.get("spawnerShip")));
             shipTag.putString("ShipName", stringValue(rawShipData.get("shipName")));
             shipTag.putString("ShipModel", stringValue(rawShipData.get("shipModel")));
+            shipTag.putString("ContactType", stringValue(rawShipData.get("contactType")));
             shipTag.putDouble("X", toDouble(rawShipData.get("x")));
             shipTag.putDouble("Y", toDouble(rawShipData.get("y")));
             shipTag.putDouble("Z", toDouble(rawShipData.get("z")));
@@ -398,6 +400,7 @@ public abstract class AbstractScreenBlockEntity extends SmartBlockEntity impleme
             shipData.put("spawnerShip", shipTag.getBoolean("SpawnerShip"));
             shipData.put("shipName", shipTag.getString("ShipName"));
             shipData.put("shipModel", shipTag.getString("ShipModel"));
+            shipData.put("contactType", shipTag.getString("ContactType"));
             shipData.put("x", shipTag.getDouble("X"));
             shipData.put("y", shipTag.getDouble("Y"));
             shipData.put("z", shipTag.getDouble("Z"));

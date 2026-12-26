@@ -129,6 +129,12 @@ public class vsieBlocks {
                     .sound(SoundType.METAL).strength(5.5f, 4.0f).noOcclusion())
             .simpleItem().register();
 
+    // Unmanned patrol controller uses a vanilla iron-block model.
+    public static final BlockEntry<com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlock> AUTOMATIC_CONTROL_SEAT =
+            REGISTRATE.block("automatic_control_seat", com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlock::new)
+                    .properties(p -> p.mapColor(MapColor.METAL).sound(SoundType.METAL).strength(5.5F))
+                    .simpleItem().register();
+
     // Function: register the autonomous orbit controller in the misc content group.
     public static final BlockEntry<EnemyCoreBlock> ENEMY_CORE_BLOCK = REGISTRATE.block("enemy_core", EnemyCoreBlock::new)
             .properties(p -> p.mapColor(MapColor.METAL))

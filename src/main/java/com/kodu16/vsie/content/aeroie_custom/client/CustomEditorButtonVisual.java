@@ -21,10 +21,10 @@ public enum CustomEditorButtonVisual {
         return !enabled ? DISABLED : hovered && down ? PRESSED : hovered ? HOVER : IDLE;
     }
 
-    /** Map the original bevel onto a thinner three-pixel edge without losing the source sprite's press travel. */
-    public float surfaceTop() { return (3 + travel) * 3.0F / 6.0F; }
+    /** Labels follow the unscaled source bevel and its original physical press travel. */
+    public float surfaceTop() { return 3 + travel; }
 
-    public float surfaceBottom(int height) { return height - 3 + (1 + travel) * 3.0F / 8.0F; }
+    public float surfaceBottom(int height) { return height - 8 + 1 + travel; }
 
     /** Centre inside the enlarged face, leaving room above and below the font rather than the extrusion. */
     public int labelY(int y, int height, int fontHeight) {

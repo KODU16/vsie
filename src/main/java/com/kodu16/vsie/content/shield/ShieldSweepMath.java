@@ -15,16 +15,14 @@ public final class ShieldSweepMath {
                 || Math.min(y,y+dy)>radius || Math.max(y,y+dy)<-radius
                 || Math.min(z,z+dz)>radius || Math.max(z,z+dz)<-radius) return null;
         double c=x*x+y*y+z*z-radius*radius;
+        // Universal shields intercept outside-to-inside crossings, never entities already living inside.
+        if (c < 0) return null;
         double discriminant=Math.fma(-speed,c,dot*dot);
         if (!(discriminant>=0) || !Double.isFinite(discriminant)) return null;
         // Stable entry root, avoiding cancellation for distant, fast projectiles.
         double t=c/(-dot+Math.sqrt(discriminant));
         if (t>1 || !Double.isFinite(t)) return null;
         double nx=(x+dx*t)/radius,ny=(y+dy*t)/radius,nz=(z+dz*t)/radius;
-        if (t<0) {
-            // Catch already-inside incoming rounds now; back-project along their path rather than a radial shortcut.
-            return new Contact(0,cx+nx*radius,cy+ny*radius,cz+nz*radius,nx,ny,nz);
-        }
         return new Contact(t,px+vx*t,py+vy*t,pz+vz*t,nx,ny,nz);
     }
 }

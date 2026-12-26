@@ -1,0 +1,31 @@
+{
+  "name": "14 · Crafting and Production",
+  "icon": "vsie:aeroie_custom_crafting_bench",
+  "category": "vsie:custom_system",
+  "sortnum": 14,
+  "extra_recipe_mappings": {
+    "vsie:aeroie_custom_crafting_bench": 3
+  },
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Icon and Recipe",
+      "text": "A finished part also needs a way to be made in survival. The Icon and Recipe panel handles that.$(br2)Icon: a PNG no larger than 64 KiB and no larger than 512×512; leave it empty for the default icon.$(br2)Ingredients: one item ID plus a count per row, up to 32 rows, counts from 1 to 2304; left empty the recipe costs 1 iron ingot.$(br2)Click Apply to write it into the definition, then save so the server can read it (chapter 13). The server owns the recipe — clients cannot choose their own costs."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "The Custom Component Workbench",
+      "text": "Craft the bench from a crafting table, iron ingots, light blue dye, and redstone (next page).$(br2)It is a public survival station: right-clicking to browse needs no permission; only editing recipes requires level 2.$(br2)Four mutually exclusive type tabs sit at the top and six craftable parts show at a time. Selecting one shows a rotatable preview and a materials list of owned versus required — the craft button unlocks once you have enough."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Output and Consumption",
+      "text": "Each craft yields one part, stackable to 64; it merges into an existing stack, otherwise it drops beside you.$(br2)The part is consumed only on a successful placement — right-click a suitable face to put it down, and a failed placement costs nothing.$(br2)The bench lists only definitions the server has actually loaded with complete resources. After editing a recipe, save, and if needed run /aeroie refresh_custom_devices or reconnect, or the list stays empty."
+    },
+    {
+      "type": "patchouli:crafting",
+      "recipe": "vsie:aeroie_custom_crafting_bench",
+      "text": "Crafting table in the center, light blue dye above it, redstone left and right, iron ingots in the remaining six slots."
+    }
+  ]
+}

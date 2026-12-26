@@ -13,7 +13,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class VectorThrusterSolverTest {
     private static final int[][] FACINGS = {{0,-1,0},{0,1,0},{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}};
     private Vector3d boneNozzle(double roll,double pitch) {
-        return new Matrix3d().rotateZ(-roll).rotateY(Math.PI).rotateX(Math.PI+pitch).transform(new Vector3d(0,1,0));
+        // Reconstruct the renderer's bones independently of the shared jet-frame matrix.
+        return new Matrix3d().rotateZ(roll).rotateY(Math.PI).rotateX(Math.PI-pitch).transform(new Vector3d(0,1,0));
     }
 
     @Test void allSixFacingsAndIndependentCornerStopsMatchTheRequestedWorldDirection() {

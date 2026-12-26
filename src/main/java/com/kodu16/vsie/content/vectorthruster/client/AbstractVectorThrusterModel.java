@@ -53,9 +53,9 @@ public class AbstractVectorThrusterModel extends DefaultedBlockGeoModel<Abstract
         // Set every involved axis explicitly: shared baked bones must not retain another instance's pose.
         spinner.setRotX(0);
         spinner.setRotY((float) Math.PI);
-        // GeckoLib applies Z before Y; negate roll to account for the neutral half-turn around Y.
-        spinner.setRotZ((float)-pose.roll());
-        nozzle.setRotX((float)(Math.PI+pose.pitch()));
+        // Let It Walk's yaw maps to model Z; the neutral Y half-turn reverses the child's pitch axis.
+        spinner.setRotZ((float)pose.roll());
+        nozzle.setRotX((float)(Math.PI-pose.pitch()));
         nozzle.setRotY(0);
         nozzle.setRotZ(0);
     }

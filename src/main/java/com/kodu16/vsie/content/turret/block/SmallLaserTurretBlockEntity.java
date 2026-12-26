@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.turret.block;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.turret.AbstractTurretBlockEntity;
 import com.kodu16.vsie.content.turret.client.LaserTurretSoundManager;
 import com.kodu16.vsie.foundation.ServerShipUtils;
@@ -108,7 +110,7 @@ public class SmallLaserTurretBlockEntity extends AbstractTurretBlockEntity {
         turretData.setDistance(distance);
         performRaycast(level);
         // Function: laser damage is not fire damage, so fire-immune mobs must still take beam hits.
-        targetentity.hurt(level.damageSources().generic(), 15.0F);
+        CombatDamage.of("turrets.small_laser_turret").hit(targetentity,level.damageSources().generic(),15);
     }
 
     @Override
@@ -123,21 +125,8 @@ public class SmallLaserTurretBlockEntity extends AbstractTurretBlockEntity {
             return;
         }
 
-        BlockPos bodyHitPos = resolveSubLevelBodyHitPos(level, hitPos);
-        if (breaksBlocksEnabled()) {
-            // Function: small laser copies medium laser impact behavior but only clears the exact hit block.
-            breakTurretTargetBlockAsMined(level, bodyHitPos);
-        }
-
-        level.explode(
-                null,
-                hitPos.getX() + 0.5D,
-                hitPos.getY() + 0.5D,
-                hitPos.getZ() + 0.5D,
-                3.0F,
-                false,
-                Level.ExplosionInteraction.NONE
-        );
+        // Keep the laser footprint independent of its shockwave.
+        impactArmor(level,resolveSubLevelBodyHitPos(level,hitPos),CombatDamage.of("turrets.small_laser_turret"),0,3);
     }
 
     private BlockPos resolveSubLevelBodyHitPos(Level level, BlockPos hitPos) {

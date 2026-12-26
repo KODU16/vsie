@@ -26,8 +26,8 @@ public final class CustomDeviceGeoModel<T extends net.minecraft.world.level.bloc
             // Download the blueprint's immutable package before existing OBJ/Gecko loaders resolve files.
             com.kodu16.vsie.integration.blueprint.BlueprintAssetsClient.ensure(animatable.getBlockPos(), definition);
             if (!definition.geckoModel.isBlank()
-                    && CustomDeviceGeoResources.ensureLoaded(definition.deviceType, definition.geckoModel)) {
-                return CustomDeviceGeoResources.toResourceLocation(definition.deviceType, definition.geckoModel);
+                    && CustomDeviceGeoResources.ensureLoaded(definition)) {
+                return CustomDeviceGeoResources.toResourceLocation(definition);
             }
         }
         return MODEL;

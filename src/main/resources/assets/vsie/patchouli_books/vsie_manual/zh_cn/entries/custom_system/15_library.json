@@ -1,0 +1,28 @@
+{
+  "name": "15 · 打包与分享",
+  "icon": "minecraft:bundle",
+  "category": "vsie:custom_system",
+  "sortnum": 15,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "打包成 ZIP",
+      "text": "点编辑器顶部的「资源打包」，或输入 /aeroie library。勾选已保存的部件，点「导出 ZIP」，填写包名和包 ID。$(br2)ZIP 保存为 AeroIE_custom/包名.zip。包名和 ID 保存在 ZIP 内，修改文件名后仍会显示原包名和 ID。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "依赖自动收集",
+      "text": "被引用到的 OBJ、MTL、PNG、GeckoLib 模型与动画、弹射物模型、Photon 特效及其依赖会自动打包。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "跨存档/设备",
+      "text": "把 ZIP 直接放进另一实例的 AeroIE_custom 根目录。启动时会自动载入，也可点「扫描 / 载入」刷新。$(br2)包内部件可在合成台和放置器中使用。合成台和物品提示会显示包名和 ID。$(br2)发布包中的部件数据经过加密。要继续编辑，请保留原先的 AeroIE_custom 工程文件。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "服务器与同步",
+      "text": "把 ZIP 直接放进服务端游戏目录的 AeroIE_custom。$(br2)玩家连接时，服务端会校验并分发自定义资源快照。客户端需安装匹配版本的 AeroIE 与依赖模组。$(br2)管理员可执行 /aeroie sync_custom_library 重新扫描和分发。相同快照复用客户端缓存，断开后恢复本地资源。"
+    }
+  ]
+}

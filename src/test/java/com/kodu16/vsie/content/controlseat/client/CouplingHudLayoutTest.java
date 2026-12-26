@@ -46,7 +46,10 @@ class CouplingHudLayoutTest {
         assertTrue(input.contains("KEY_TOGGLE_FORCE_ASSIST.isDown()"));
         String seat=Files.readString(root.resolve("content/controlseat/block/ControlSeatBlockEntity.java"));
         assertTrue(seat.contains("tag.putInt(\"CouplingModes\", controlseatData.coupling.modes())"));
-        assertTrue(seat.contains("controlseatData.tickCoupling(level.getGameTime())"));
+        // The standard seat now dispatches through the shared pilot-control hook.
+        assertTrue(seat.contains("tickPilotControls(level.getGameTime())"));
+        String pilot=Files.readString(root.resolve("content/controlseat/AbstractControlSeatBlockEntity.java"));
+        assertTrue(pilot.contains("tickPilotControls(long tick) { controlseatData.tickCoupling(tick); }"));
         String status=Files.readString(root.resolve("network/controlseat/S2C/ControlSeatStatusS2CPacket.java"));
         assertTrue(status.contains("buf.writeVarInt(couplingModes)"));
         assertTrue(status.contains("int couplingModes = buf.readVarInt()"));

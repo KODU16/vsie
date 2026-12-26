@@ -53,12 +53,16 @@ public class HeavyLaserTurretModel extends DefaultedBlockGeoModel<HeavyLaserTurr
     }
 
     private float getX(AbstractTurretBlockEntity animatable) {
+        // Use the saved pose before GeckoLib receives its first ticket.
         Float x = animatable.getAnimData(AbstractTurretBlockEntity.XROT);
+        if (x == null) return animatable.xRot0;
         return x == null ? 0 : x;
     }
 
     private float getY(AbstractTurretBlockEntity animatable) {
+        // Use the saved pose before GeckoLib receives its first ticket.
         Float y = animatable.getAnimData(AbstractTurretBlockEntity.YROT);
+        if (y == null) return animatable.yRot0;
         return y == null ? 0 : y;
     }
 }

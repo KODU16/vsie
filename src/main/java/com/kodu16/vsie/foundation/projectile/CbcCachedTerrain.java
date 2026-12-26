@@ -20,6 +20,7 @@ public final class CbcCachedTerrain {
         return ship == null ? point : ship.logicalPose().transformPosition(point);
     }
     public static void prepare(ServerLevel level, Vec3 from, Vec3 to) {
+        if (SpaceProjectileTerrain.isSpace(level)) return;
         TerrainCollisionCache.get(level).prepareCbcLine(level,world(level,from),world(level,to));
     }
     private static BlockHitResult nativeClip(ClipContext context, Operation<BlockHitResult> original) {
@@ -29,6 +30,7 @@ public final class CbcCachedTerrain {
     }
     public static BlockHitResult clip(BlockGetter getter, ClipContext context, Operation<BlockHitResult> original) {
         if (!(getter instanceof ServerLevel level) || !CbcCachedContext.active()) return original.call(context);
+        if (SpaceProjectileTerrain.isSpace(level)) return clipSpace(level, context, original);
         BlockHitResult exact = nativeClip(context,original);
         if (!(context instanceof ClipContextExtension extension) || !extension.sable$isIgnoreMainLevel()) {
             Vec3 from=world(level,context.getFrom()), to=world(level,context.getTo());
@@ -42,6 +44,24 @@ public final class CbcCachedTerrain {
                 // The 4x4x4 candidate may be empty at the exact ray; retry with actual shapes and fluids.
                 exact=nativeClip(context,original);
             }
+        }
+        if (exact.getType() != HitResult.Type.MISS) CbcCachedContext.beginImpact();
+        return exact;
+    }
+
+    private static BlockHitResult clipSpace(ServerLevel level, ClipContext context, Operation<BlockHitResult> original) {
+        var extension = (ClipContextExtension) (Object) context;
+        boolean ignoreTerrain = extension.sable$isIgnoreMainLevel();
+        BlockHitResult exact;
+        // Keep Sable's native plot ray while suppressing its ordinary world traversal through empty space.
+        extension.sable$setIgnoreMainLevel(true);
+        try { exact = nativeClip(context, original); }
+        finally { extension.sable$setIgnoreMainLevel(ignoreTerrain); }
+        if (!ignoreTerrain) {
+            Vec3 from = world(level, context.getFrom()), to = world(level, context.getTo());
+            var terrain = SpaceProjectileTerrain.clip(level, from, to);
+            if (terrain.getType() != HitResult.Type.MISS && (exact.getType() == HitResult.Type.MISS
+                    || from.distanceToSqr(terrain.getLocation()) < from.distanceToSqr(world(level, exact.getLocation())))) exact = terrain;
         }
         if (exact.getType() != HitResult.Type.MISS) CbcCachedContext.beginImpact();
         return exact;

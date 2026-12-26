@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.bullet;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.foundation.client.ProjectileEffectExecutor;
 import com.kodu16.vsie.foundation.projectile.ProjectileVisualMath;
@@ -47,7 +49,7 @@ public abstract class AbstractBulletEntity extends Projectile implements CachedF
     private static final EntityDataAccessor<Float> DATA_LAUNCH_DIR_Z =
             SynchedEntityData.defineId(AbstractBulletEntity.class, EntityDataSerializers.FLOAT);
 
-    private static final int DEFAULT_MAX_LIFETIME_TICKS = 20 * 15;
+    private static final int DEFAULT_MAX_LIFETIME_TICKS = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_LIFETIME;
     private static final double CLIENT_VELOCITY_LERP = 0.55D;
 
     private int lifeTime = 0;
@@ -67,6 +69,15 @@ public abstract class AbstractBulletEntity extends Projectile implements CachedF
     // Function: weapons/turrets can disable terrain damage per shot while preserving entity-hit behaviour.
     private boolean breaksBlocks = true;
     private UUID launchSubLevelId = null;
+    private double weaponStrength = 1.0D;
+
+    /** Carries autonomous mount strength into the detached projectile flight record. */
+    public void setWeaponStrength(double strength) {
+        if (Double.isFinite(strength) && strength > 0.0D)
+            weaponStrength=Math.clamp(strength,0.001D,1000.0D);
+    }
+
+    protected double weaponStrength() { return weaponStrength; }
 
     public BulletData getDataBase() {
         return dataBase;
@@ -337,20 +348,8 @@ public abstract class AbstractBulletEntity extends Projectile implements CachedF
     }
 
     protected void maybeTriggerBlockBreakTnt(ServerLevel level, BlockPos pos) {
-        float chance = Mth.clamp(getBlockBreakTntChance(), 0.0F, 1.0F);
-        if (chance <= 0.0F || level.random.nextFloat() >= chance) {
-            return;
-        }
-        // Function: some bullets can optionally turn a successful block break into a TNT-like follow-up blast.
-        level.explode(
-                this,
-                pos.getX() + 0.5D,
-                pos.getY() + 0.5D,
-                pos.getZ() + 0.5D,
-                getBlockBreakTntPower(),
-                false,
-                Level.ExplosionInteraction.TNT
-        );
+        // Particle shells have a distinct, independently tunable secondary blast.
+        CombatDamage.bullet(this).followUp(level,this,pos,getBlockBreakTntChance());
     }
 
     protected int getMaxLifeTime() {
@@ -644,7 +643,7 @@ public abstract class AbstractBulletEntity extends Projectile implements CachedF
     @Override
     protected void onHitEntity(EntityHitResult pResult) {
         Entity target = pResult.getEntity();
-        target.hurt(this.level().damageSources().onFire(),15);
+        CombatDamage.bullet(this).hit(target,level().damageSources().onFire(),15);
         this.discard();
     }
 
@@ -659,6 +658,7 @@ public abstract class AbstractBulletEntity extends Projectile implements CachedF
     protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putBoolean("BreaksBlocks", this.breaksBlocks);
+        tag.putDouble("WeaponStrength", weaponStrength);
         tag.putInt("LifeTime", this.lifeTime);
         Vec3 launchDirection = getSyncedLaunchDirection();
         tag.putDouble("LaunchDirX", launchDirection.x);
@@ -675,6 +675,7 @@ public abstract class AbstractBulletEntity extends Projectile implements CachedF
         if (tag.contains("BreaksBlocks")) {
             this.breaksBlocks = tag.getBoolean("BreaksBlocks");
         }
+        if (tag.contains("WeaponStrength")) setWeaponStrength(tag.getDouble("WeaponStrength"));
         if (tag.contains("LifeTime")) {
             this.lifeTime = tag.getInt("LifeTime");
         }

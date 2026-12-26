@@ -3,6 +3,7 @@ package com.kodu16.vsie.content.aeroie_custom.client;
 import com.kodu16.vsie.content.aeroie_custom.export.RegionExportSelection;
 import com.kodu16.vsie.content.aeroie_custom.export.client.RegionObjExporter;
 import com.kodu16.vsie.content.worldobj.*;
+import com.kodu16.vsie.integration.replay.ReplayAssets;
 import com.kodu16.vsie.registries.ModNetworking;
 import com.kodu16.vsie.vsie;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -28,6 +29,8 @@ public final class WorldObjClient {
     private static final LinkedHashMap<UUID, Visual> VISUALS = new LinkedHashMap<>(16, 0.75F, true);
     private static final Map<UUID, WorldObjTransfer> TRANSFERS = new HashMap<>();
     private static final Map<UUID, Long> REQUESTED = new HashMap<>();
+    // Requests made before replay detection must not mark the recorded asset as invalid.
+    private static final Set<UUID> REPLAY_INVALID = new HashSet<>();
     private static final Map<BlockPos, WorldObjBlockEntity> ANCHORS = new HashMap<>();
     private static WorldObjPackets.Asset pendingOpen;
     private static Object connection;
@@ -39,10 +42,14 @@ public final class WorldObjClient {
         private final CustomObjMesh mesh;
         private final ResourceLocation texture;
         private final long weight;
-        private Visual(WorldObjAsset asset) throws IOException {
+        private final byte[] bundle;
+
+        private Visual(WorldObjAsset asset, byte[] bundle) throws IOException {
+            this.bundle = bundle;
             mesh = CustomObjMesh.loadMemory(asset.obj());
             NativeImage image = NativeImage.read(new ByteArrayInputStream(asset.png()));
-            weight = asset.obj().length() * 4L + image.getWidth() * (long) image.getHeight() * 4;
+            weight = asset.obj().length() * 4L + image.getWidth() * (long) image.getHeight() * 4
+                    + (bundle == null ? 0 : bundle.length);
             texture = ResourceLocation.fromNamespaceAndPath(vsie.ID, "world_obj/session_" + textureSequence++);
             Minecraft.getInstance().getTextureManager().register(texture, new DynamicTexture(image));
         }
@@ -58,7 +65,7 @@ public final class WorldObjClient {
     }
 
     public static Visual context(RegionObjExporter.PreviewExport context) throws IOException {
-        return context == null ? null : new Visual(context.asset());
+        return context == null ? null : new Visual(context.asset(), null);
     }
 
     private static void session() {
@@ -68,7 +75,7 @@ public final class WorldObjClient {
 
     private static void clear() {
         VISUALS.values().forEach(Visual::close);
-        VISUALS.clear(); TRANSFERS.clear(); REQUESTED.clear(); ANCHORS.clear(); pendingOpen = null;
+        VISUALS.clear(); TRANSFERS.clear(); REQUESTED.clear(); REPLAY_INVALID.clear(); ANCHORS.clear(); pendingOpen = null;
     }
 
     /** Loaded anchors are indexed independently of their position, size and world-render visibility. */
@@ -95,6 +102,8 @@ public final class WorldObjClient {
 
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         clear(); CustomDeviceAssetCache.invalidateMeshes(); CustomObjGpu.clear(); connection = null;
+        // Bone buffers belong to this client session.
+        com.kodu16.vsie.foundation.GeoBoneBuffers.clear();
     }
 
     /** Destroyed anchors must not leave meshes, GPU textures, downloads or delayed editor opens behind. */
@@ -133,16 +142,26 @@ public final class WorldObjClient {
             transfer.append(packet.offset(), packet.total(), packet.chunk());
             if (!transfer.complete()) return;
             TRANSFERS.remove(packet.id()); REQUESTED.remove(packet.id());
-            Visual visual = new Visual(WorldObjAsset.decode(transfer.bytes()));
-            Visual old = VISUALS.put(packet.id(), visual);
-            if (old != null) old.close();
-            // Bound GPU/mesh residency; discarded assets can always be fetched from the current save.
-            while (VISUALS.size() > 64 || (VISUALS.size() > 1 && VISUALS.values().stream().mapToLong(v -> v.weight).sum() > 128L * 1024 * 1024)) {
-                var iterator = VISUALS.entrySet().iterator();
-                var entry = iterator.next(); entry.getValue().close(); iterator.remove();
-            }
-            if (packet.open()) pendingOpen = packet;
+            byte[] bundle = transfer.bytes();
+            installVisual(packet.id(), bundle);
+            ReplayAssets.recordStructure(packet.id(), bundle);
+            if (packet.open() && !ReplayAssets.active()) pendingOpen = packet;
         } catch (IOException | RuntimeException e) { TRANSFERS.remove(packet.id()); error(e.getMessage()); }
+    }
+
+    /** Live downloads and replay archives share the same validation and GPU cache budget. */
+    private static Visual installVisual(UUID id, byte[] bundle) throws IOException {
+        Visual visual = new Visual(WorldObjAsset.decode(bundle), bundle);
+        Visual old = VISUALS.put(id, visual);
+        if (old != null) old.close();
+        while (VISUALS.size() > 64 || (VISUALS.size() > 1
+                && VISUALS.values().stream().mapToLong(v -> v.weight).sum() > 128L * 1024 * 1024)) {
+            var iterator = VISUALS.entrySet().iterator();
+            var entry = iterator.next();
+            entry.getValue().close();
+            iterator.remove();
+        }
+        return visual;
     }
 
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
@@ -179,6 +198,17 @@ public final class WorldObjClient {
 
     private static void renderBone(WorldObjBlockEntity block, WorldObjBone bone, PoseStack stack, MultiBufferSource buffers, int light, boolean preview) {
         Visual visual = VISUALS.get(bone.asset());
+        if (visual == null && ReplayAssets.active()) {
+            byte[] bundle = ReplayAssets.structure(bone.asset());
+            if (bundle == null || REPLAY_INVALID.contains(bone.asset())) return;
+            try {
+                visual = installVisual(bone.asset(), bundle);
+            } catch (IOException | RuntimeException error) {
+                // Keep a malformed recorded bundle from retrying on every render pass.
+                REPLAY_INVALID.add(bone.asset());
+                return;
+            }
+        }
         if (visual == null) {
             long now = System.currentTimeMillis();
             if (now - REQUESTED.getOrDefault(bone.asset(), 0L) > 5000) {
@@ -187,6 +217,8 @@ public final class WorldObjClient {
             }
             return;
         }
+        // A cached asset may have arrived before recording started; archive it when it is seen.
+        if (!preview) ReplayAssets.recordStructure(bone.asset(), visual.bundle);
         stack.pushPose(); stack.mulPose(bone.transform().matrix());
         if (preview) visual.renderPreview(stack, buffers);
         else visual.render(stack, buffers, light);

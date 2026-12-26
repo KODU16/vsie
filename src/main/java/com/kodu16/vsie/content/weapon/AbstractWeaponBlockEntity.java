@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.weapon;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.cooldown.FireCooldown;
 import com.kodu16.vsie.content.weapon.server.WeaponContainerMenu;
 import com.kodu16.vsie.foundation.LoadedChunkRaycast;
@@ -57,6 +59,8 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
     private static final String AMMO_INVENTORY_TAG = "AmmoInventory";
     private static final String LINKED_CONTROL_SEAT_POS_TAG = "LinkedControlSeatPos";
     protected static final int DEFAULT_CONTROL_SEAT_ENERGY_COST_PER_TICK = 5;
+    /** Shared weapon range; turret range remains governed by its own target acquisition. */
+    public static final float ENERGY_WEAPON_RANGE = 2560.0F;
 
     //variables
     private final AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
@@ -133,7 +137,15 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
     }
 
     public FireCooldown getFireCooldown() {
-        return FireCooldown.cool1(getcooldown());
+        int interval=getcooldown();
+        var automatic=automaticOwner();
+        if (automatic != null && !isEnergyWeapon()) interval=automatic.scaledWeaponInterval(interval);
+        return FireCooldown.cool1(interval);
+    }
+
+    public float getAutomaticWeaponRange() {
+        var automatic=automaticOwner();
+        return automatic != null && !isEnergyWeapon() ? automatic.scaleWeaponRange(getmaxrange()) : getmaxrange();
     }
 
     public int getControlSeatEnergyCostPerTick() {
@@ -270,11 +282,25 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
         };
     }
 
+    // Expand old nine-slot saves without discarding existing stacks.
+    protected void expandMiningStorage() {
+        if (ammoInventory.getSlots() >= 27) return;
+        ItemStack[] old = new ItemStack[ammoInventory.getSlots()];
+        for (int i = 0; i < old.length; i++) old[i] = ammoInventory.getStackInSlot(i);
+        ammoInventory.setSize(27);
+        for (int i = 0; i < old.length; i++) ammoInventory.setStackInSlot(i, old[i]);
+    }
+
     public boolean hasAmmoInventorySlots() {
         return !isEnergyWeapon() && getAmmoItem() != null;
     }
 
+    public com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity automaticOwner() {
+        return com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(this,linkedControlSeatPos,1);
+    }
+
     protected boolean hasAmmoReady() {
+        if (automaticOwner() != null) return true;
         if (!hasAmmoInventorySlots()) {
             return true;
         }
@@ -287,6 +313,8 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
     }
 
     protected boolean consumeAmmoForShot() {
+        // Autonomous devices never mutate a player's stored ammunition.
+        if (automaticOwner() != null) return true;
         if (!hasAmmoInventorySlots()) {
             return true;
         }
@@ -340,7 +368,7 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
 
     public boolean isHudFireReady() {
         // Function: HUD warning state only covers heat/cooldown and ammo availability, not target or trigger state.
-        return isFireCooldownReady() && hasAmmoReady();
+        return hasControlSeatPower() && isFireCooldownReady() && hasAmmoReady();
     }
 
     protected void consumeFireCooldown() {
@@ -425,7 +453,16 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
         }
     }
 
+    /** Seat power gates subclasses and delayed volleys without introducing a local FE buffer. */
+    public boolean hasControlSeatPower() {
+        return com.kodu16.vsie.content.controlseat.LinkedPeripheralPower.mode(this, linkedControlSeatPos, 1)
+                != com.kodu16.vsie.content.controlseat.LinkedPeripheralPower.Mode.UNPOWERED;
+    }
+
     public boolean needtofire() {
+        var automatic=automaticOwner();
+        if (automatic != null) return automatic.canFireWeapon(this);
+        if (!hasControlSeatPower()) return false;
         boolean ans = false;
         for (int i = 0; i < 4; i++) {
             boolean flag = ((getData().receivingchannel >> i) &1) == 1;
@@ -458,12 +495,23 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
         Direction facingDirection = state.getValue(AbstractWeaponBlock.FACING);
         Vec3 localDirectionVector = new Vec3(facingDirection.step());
 
-        float effectiveMaxDistance = getmaxrange();
+        float effectiveMaxDistance = getAutomaticWeaponRange();
 
         Pair<Vec3, Vec3> raycastPositions = calculateRaycastPositions(currentBlockPos, localDirectionVector, effectiveMaxDistance);
         Vec3 worldFrom = raycastPositions.getFirst();
         Vec3 worldTo = raycastPositions.getSecond();
         performRaycastFrom(level, worldFrom, worldTo.subtract(worldFrom), effectiveMaxDistance);
+    }
+
+    // Fixed beams historically ignored entities. Enable contact when the server assigns direct damage.
+    private net.minecraft.world.phys.EntityHitResult beamContact;
+    protected CombatDamage beamProfile() { return CombatDamage.of("weapons.arc_emitter"); }
+    protected boolean hitBeamEntity(Level world) {
+        if (beamContact == null) return false;
+        var profile = beamProfile();
+        profile.hit(beamContact.getEntity(),world.damageSources().generic(),0);
+        profile.blast(world,null,beamContact.getLocation(),0);
+        return true;
     }
 
     protected void performRaycastFrom(@Nonnull Level level, @Nonnull Vec3 worldFrom,
@@ -481,15 +529,19 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
         this.raycastHit = false;
         this.raycastHitBlockPos = BlockPos.ZERO;
 
-        // Perform raycast using world coordinates
+        // Use cached terrain for beams and ignore the firing vessel.
         ClipContext.Fluid clipFluid = ClipContext.Fluid.ANY;
-        BlockHitResult hit = LoadedChunkRaycast.clipIgnoringUnloadedChunks(
+        BlockHitResult hit = LoadedChunkRaycast.clipBeam(
                 level,
                 worldFrom,
                 worldTo,
                 ClipContext.Block.COLLIDER,
                 clipFluid,
-                CollisionContext.empty()
+                CollisionContext.empty(), context -> {
+                    var own = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+                    if (own != null && context instanceof dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension ext)
+                        ext.sable$setIgnoredSubLevel(own);
+                }
         );
 
         if (hit.getType() == HitResult.Type.BLOCK) {
@@ -499,6 +551,12 @@ public abstract class AbstractWeaponBlockEntity extends SmartBlockEntity impleme
             float distance = (float)worldFrom.distanceTo(hitPos);
             this.raycastDistance = Math.min(distance, effectiveMaxDistance);
             this.targetpos = hitPos;
+        }
+        beamContact = beamProfile().direct() > 0 ? CombatDamage.firstLiving(level,worldFrom,targetpos) : null;
+        if (beamContact != null) {
+            raycastHit = false;
+            targetpos = beamContact.getLocation();
+            raycastDistance = (float)worldFrom.distanceTo(targetpos);
         }
         // Function: ray weapons can fire rapidly, so only resync the block entity when visible ray state actually changes.
         syncRaycastStateIfChanged(level, state);

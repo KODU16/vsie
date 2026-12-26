@@ -1,6 +1,6 @@
 {
   "name": "自定义系统",
-  "description": "从准备资源到放置运行：按编号学习模型、骨骼、设备参数、动画特效与资源分享。",
+  "description": "从世界几何或 GeckoLib 模型出发，做出你自己的炮塔、武器、推进器与装饰，并一路走通合成、放置与打包分享。",
   "icon": "vsie:custom_turret_terminal",
   "sortnum": 8
 }

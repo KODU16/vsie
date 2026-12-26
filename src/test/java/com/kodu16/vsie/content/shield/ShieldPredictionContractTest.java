@@ -13,11 +13,11 @@ class ShieldPredictionContractTest {
         assertFalse(manager.contains("ActiveShield"));
         String nativeIndex=source("content/shield/ShieldProjectileIndex.java");
         assertFalse(nativeIndex.contains("Entry(Entity entity,ShieldInterception.Motion motion)"));
-        assertTrue(nativeIndex.contains("ShieldInterception.findRecentHit"));
+        assertFalse(nativeIndex.contains("ShieldInterception.findRecentHit"));
         assertTrue(nativeIndex.indexOf("ShieldInterception.worldMotion(entry.entity)")>
                 nativeIndex.indexOf("for (Entry entry : index.entries)"));
         String shield=source("content/shield/ShieldInterception.java");
-        assertTrue(shield.contains("entity instanceof Projectile"));
+        assertFalse(shield.contains("entity instanceof Projectile"));
         assertFalse(shield.contains("instanceof Snowball"));
     }
     private String source(String path) throws Exception {

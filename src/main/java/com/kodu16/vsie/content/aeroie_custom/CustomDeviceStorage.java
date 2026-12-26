@@ -23,9 +23,10 @@ public final class CustomDeviceStorage {
 
     public static Path root() {
         // Client reads and authoring use this connection's isolated server library after synchronization.
-        return com.kodu16.vsie.content.aeroie_custom.sync.ServerLibraryMirror.root("AeroIE_custom",
-                FMLPaths.GAMEDIR.get().resolve("AeroIE_custom").toAbsolutePath().normalize());
+        return com.kodu16.vsie.content.aeroie_custom.sync.ServerLibraryMirror.root("AeroIE_custom", localRoot());
     }
+
+    static Path localRoot() { return FMLPaths.GAMEDIR.get().resolve("AeroIE_custom").toAbsolutePath().normalize(); }
 
     public static Path turretRoot() {
         return root().resolve("turret");
@@ -67,6 +68,8 @@ public final class CustomDeviceStorage {
     public static Path ensureRootForDeviceType(String deviceType) throws IOException {
         Path root = rootForDeviceType(deviceType);
         Files.createDirectories(root);
+        // Shared external sounds are selected independently of the model library type.
+        Files.createDirectories(CustomSoundResources.root());
         copyLegacyFilesIfMissing(deviceType, root);
         // Native model packages never appear in the OBJ package browser.
         Files.createDirectories(root.resolve("geckolib"));
@@ -154,6 +157,7 @@ public final class CustomDeviceStorage {
                 return Stream.concat(directories.filter(Files::isDirectory)
                         .map(path -> path.getFileName().toString())
                         .filter(name -> !"geckolib".equals(name))
+                        .filter(name -> !isLibraryPath(Path.of(name)))
                         .map(CustomDeviceStorage::packageOrNull)
                         .filter(java.util.Objects::nonNull)
                         .filter(assetPackage -> Files.isRegularFile(resolveResource(deviceType, assetPackage.modelPath()))
@@ -174,6 +178,7 @@ public final class CustomDeviceStorage {
         if (!Files.isDirectory(root)) return List.of();
         try (Stream<Path> files = Files.walk(root, MAX_SCAN_DEPTH)) {
             return files.filter(Files::isRegularFile).filter(p -> p.getFileName().toString().endsWith(".obj"))
+                    .filter(path -> !isLibraryPath(root.relativize(path)))
                     .map(p -> {
                         String file = p.getFileName().toString(), name = file.substring(0, file.length() - 4);
                         if (!name.matches("[a-z0-9][a-z0-9_-]{0,63}") || !p.getParent().getFileName().toString().equals(name)) return null;
@@ -212,7 +217,7 @@ public final class CustomDeviceStorage {
             Files.createDirectories(root);
             String normalizedFolder = normalizeRelativePath(stripFolderRootPrefix(folderPath));
             Path directory = root.resolve(normalizedFolder).normalize();
-            if (!directory.startsWith(root) || !Files.isDirectory(directory)) {
+            if (!directory.startsWith(root) || isLibraryPath(root.relativize(directory)) || !Files.isDirectory(directory)) {
                 return List.of();
             }
             try (Stream<Path> files = Files.list(directory)) {
@@ -233,12 +238,52 @@ public final class CustomDeviceStorage {
     public record DefinitionFile(String fileName, CustomDeviceDefinition definition) {
     }
 
+    /** Runtime consumers can read installed packages independently of the authoring file browser. */
+    public static List<CustomDeviceDefinition> loadLibraryDefinitions() {
+        Path root = root();
+        if (root.equals(localRoot())) return CustomLibraryPackages.localDefinitions();
+        var definitions = new java.util.ArrayList<CustomDeviceDefinition>();
+        for (String type : CustomDeviceDefinition.DEVICE_TYPES) {
+            Path folder = root.resolve(type).resolve("_libraries");
+            if (!Files.isDirectory(folder)) continue;
+            try (var files = Files.find(folder, 2, (path, attrs) -> attrs.isRegularFile()
+                    && path.getNameCount() == folder.getNameCount() + 2
+                    && path.getFileName().toString().endsWith(".aeropart"))) {
+                for (Path path : files.sorted().toList()) {
+                    try {
+                        var definition = CustomLibraryPackages.readSyncedDefinition(path);
+                        if (definition != null && type.equals(definition.deviceType)) definitions.add(definition);
+                    } catch (IOException | IllegalArgumentException ignored) { }
+                }
+            } catch (IOException ignored) { }
+        }
+        return List.copyOf(definitions);
+    }
+
+    public static CustomDeviceDefinition findLibraryDefinition(String type, String componentId, String namespace) {
+        // Runtime requests resolve the authoritative package entry before using its configuration.
+        return loadLibraryDefinitions().stream().filter(def -> def.deviceType.equals(type)
+                && def.componentId.equals(componentId) && def.libraryNamespace.equals(namespace)).findFirst().orElse(null);
+    }
+
+    /** Reserved directories contain generated, read-only package data. */
+    public static boolean isLibraryPath(Path relative) {
+        for (Path part : relative) {
+            String name = part.toString();
+            if ("_libraries".equalsIgnoreCase(name) || "_library_assets".equalsIgnoreCase(name)) return true;
+        }
+        return false;
+    }
+
     public static void saveDefinition(CustomDeviceDefinition definition) throws IOException {
         saveDefinition(definition, "", definition.id);
     }
 
     public static void saveDefinition(CustomDeviceDefinition definition, String folderPath, String fileName) throws IOException {
         definition.normalizeAndValidate();
+        if (definition.isLibraryPart() || definition.usesLibraryAssets()
+                || isLibraryPath(Path.of(normalizeRelativePath(stripFolderRootPrefix(folderPath)))))
+            throw new IOException("Published AeroIE parts are read-only");
         if (definition.isGeckoAsset()) {
             // Save only the configuration: never replace an authored model with an empty scaffold.
             String name = definitionId(fileName);
@@ -350,6 +395,7 @@ public final class CustomDeviceStorage {
             List<String> directories = new java.util.ArrayList<>();
             directories.addAll(paths.filter(Files::isDirectory)
                     .filter(path -> !path.equals(root))
+                    .filter(path -> !isLibraryPath(root.relativize(path)))
                     .map(root::relativize)
                     .map(Path::toString)
                     .map(path -> path.replace('\\', '/'))
@@ -363,6 +409,7 @@ public final class CustomDeviceStorage {
     private static List<String> scanResources(Path root, String prefix, String lowerExtension) throws IOException {
         try (Stream<Path> files = Files.walk(root, MAX_SCAN_DEPTH)) {
             return files.filter(Files::isRegularFile)
+                    .filter(path -> !isLibraryPath(root.relativize(path)))
                     .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(lowerExtension))
                     .map(root::relativize)
                     .map(Path::toString)
@@ -375,6 +422,7 @@ public final class CustomDeviceStorage {
     private static List<CustomDeviceDefinition> loadDefinitionsFromRoot(Path root) throws IOException {
         try (Stream<Path> files = Files.walk(root, MAX_SCAN_DEPTH)) {
             return files.filter(Files::isRegularFile)
+                    .filter(path -> !isLibraryPath(root.relativize(path)))
                     .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(DEFINITION_EXTENSION))
                     .sorted(Comparator.comparing(path -> path.getFileName().toString(), String.CASE_INSENSITIVE_ORDER))
                     .map(CustomDeviceStorage::loadDefinitionOrNull)
@@ -449,7 +497,8 @@ public final class CustomDeviceStorage {
             if (Files.size(path) > MAX_DEFINITION_BYTES) {
                 return null;
             }
-            return CustomDeviceDefinition.fromJson(Files.readString(path, StandardCharsets.UTF_8));
+            var definition = CustomDeviceDefinition.fromJson(Files.readString(path, StandardCharsets.UTF_8));
+            return definition.isLibraryPart() || definition.usesLibraryAssets() ? null : definition;
         } catch (IOException | IllegalArgumentException exception) {
             return null;
         }

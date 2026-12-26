@@ -19,6 +19,8 @@ public abstract class CbcServerTickMixin {
     @WrapOperation(method="tick",at=@At(value="INVOKE",target="Lnet/minecraft/world/level/entity/EntityTickList;forEach(Ljava/util/function/Consumer;)V"))
     private void aeroie$cbcFlightScope(EntityTickList list,Consumer<Entity> consumer,Operation<Void> original) {
         original.call(list,(Consumer<Entity>)entity -> {
+            // Run the common shield gate for every entity before vanilla/mod tick callbacks or CBC cache work.
+            if (com.kodu16.vsie.content.shield.ShieldPreflight.stopBeforeSweep(entity,entity.getDeltaMovement())) return;
             if (!(entity instanceof CbcCachedEntity cached) || entity.isRemoved()) { consumer.accept(entity); return; }
             try (var ignored=CbcCachedContext.enter((ServerLevel)(Object)this)) {
                 try { cached.aeroie$prepareCachedFlight(); }

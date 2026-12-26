@@ -26,29 +26,34 @@ import java.util.Map;
 final class CustomGeckoPreview implements GeoRenderer<GeoAnimatable> {
     private static final CustomGeckoPreview INSTANCE = new CustomGeckoPreview();
     private static final Map<Path, Entry> MODELS = new HashMap<>();
-    private record Entry(FileTime time, BakedGeoModel model) { }
+    private record Entry(FileTime time, String signature, BakedGeoModel model) { }
 
     static void render(CustomDeviceDefinition definition, PoseStack stack, MultiBufferSource buffers, int light) {
+        renderSubtree(definition,stack,buffers,light,null);
+    }
+
+    /** Keep parent transforms while measuring only the selected native group and its descendants. */
+    static void renderSubtree(CustomDeviceDefinition definition, PoseStack stack, MultiBufferSource buffers, int light,String group) {
         try {
             Path path = CustomDeviceStorage.resolveResource(definition.deviceType, definition.geckoModel);
             // Projectile bodies reuse this passive geometry renderer and the throttled file cache.
             FileTime time = CustomDeviceAssetCache.modified(path);
             Entry cached = MODELS.get(path);
-            if (cached == null || !time.equals(cached.time())) {
+            if (cached == null || !time.equals(cached.time()) || !CustomNativePivotGeometry.signature(definition).equals(cached.signature())) {
                 JsonObject document = new JsonObject();
                 document.addProperty("format_version", "1.12.0");
                 JsonArray geometry = new JsonArray();
-                geometry.add(CustomGeckoAsset.readGeometry(path, !"decoration".equals(definition.deviceType)));
+                geometry.add(CustomNativePivotGeometry.geometry(path, definition));
                 document.add("minecraft:geometry", geometry);
                 Model raw = KeyFramesAdapter.GEO_GSON.fromJson(document, Model.class);
-                cached = new Entry(time, BakedModelFactory.getForNamespace(CustomDeviceGeoResources.NAMESPACE)
+                cached = new Entry(time, CustomNativePivotGeometry.signature(definition), BakedModelFactory.getForNamespace(CustomDeviceGeoResources.NAMESPACE)
                         .constructGeoModel(GeometryTree.fromModel(raw)));
                 MODELS.put(path, cached);
             }
             var texture = CustomDeviceAssetCache.texture(definition.deviceType, definition.geckoTexture,
                     CustomDeviceMeshRenderer.FALLBACK_TEXTURE);
             VertexConsumer buffer = buffers.getBuffer(RenderType.entityCutoutNoCull(texture));
-            for (GeoBone bone : cached.model().topLevelBones()) INSTANCE.drawBone(stack, bone, buffer, light);
+            for (GeoBone bone : cached.model().topLevelBones()) INSTANCE.drawBone(stack, bone, buffer, light,group,group==null);
         } catch (Exception ignored) {
             // Invalid/deleted assets leave the editor usable so players can import a replacement.
         }
@@ -84,16 +89,17 @@ final class CustomGeckoPreview implements GeoRenderer<GeoAnimatable> {
         stack.popPose();
     }
 
-    private void drawBone(PoseStack stack, GeoBone bone, VertexConsumer buffer, int light) {
+    private void drawBone(PoseStack stack, GeoBone bone, VertexConsumer buffer, int light,String group,boolean included) {
+        included=included || bone.getName().equals(group);
         stack.pushPose();
         RenderUtil.prepMatrixForBone(stack, bone);
-        for (GeoCube cube : bone.getCubes()) {
+        if(included)for (GeoCube cube : bone.getCubes()) {
             stack.pushPose();
             // World projectile bodies must not sample the damage-overlay row used by overlay UV zero.
             renderCube(stack, cube, buffer, light, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
             stack.popPose();
         }
-        for (GeoBone child : bone.getChildBones()) drawBone(stack, child, buffer, light);
+        for (GeoBone child : bone.getChildBones()) drawBone(stack, child, buffer, light,group,included);
         stack.popPose();
     }
 

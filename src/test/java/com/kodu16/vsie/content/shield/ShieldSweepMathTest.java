@@ -42,20 +42,41 @@ class ShieldSweepMathTest {
         assertEquals(1,hit(100,0,0,-90,0,0,10).fraction(),1E-12);
         assertNull(hit(100,0,0,-89,0,0,10));
     }
+    @Test void finishedTickForecastCatchesTheNextFullCrossingOfASmallShield() {
+        // At the end of tick N, the round remains far outside; tick N+1 would pass through the entire shield.
+        double position = 100, velocity = -40, radius = 3;
+        assertNull(hit(position, 0, 0, velocity, 0, 0, radius));
+        position += velocity;
+        assertNull(hit(position, 0, 0, velocity, 0, 0, radius));
+        position += velocity;
+        var forecast = hit(position, 0, 0, velocity, 0, 0, radius);
+        assertNotNull(forecast);
+        assertTrue(position > radius);
+        assertTrue(position + velocity < -radius);
+        assertEquals(3, forecast.x(), 1E-12);
+        assertEquals(17.0 / 40, forecast.fraction(), 1E-12);
+    }
+    @Test void fastestShellForecastKeepsTheExactMovingSurfaceAndDoesNotEnlargeTheShield() {
+        var contact = ShieldSweepMath.predict(40, 0, 0, -75, 0, 0, 0, 0, 0, 2, 0, 0, .25);
+        assertNotNull(contact);
+        assertEquals(.25, contact.x() - 2 * contact.fraction(), 1E-10);
+        // One-tick anticipation must still reject a fast flyby just outside the true radius.
+        assertNull(hit(40, .26, 0, -75, 0, 0, .25));
+    }
     @Test void everyAcuteIncomingAngleAndLowSpeedRemainEligible() {
         assertNotNull(hit(10.0001,0,0,-.001,0,0,10));
-        assertNotNull(hit(9,0,0,-1E-8,1,0,10));
+        assertNull(hit(9,0,0,-1E-8,1,0,10));
         assertNotNull(hit(.011,0,0,-.002,0,0,.01));
         assertNull(hit(11,0,0,1,0,0,10));
         assertNull(hit(10,0,0,0,1,0,10));
         assertNull(hit(11,0,0,0,0,0,10));
         assertNull(hit(11,0,0,Double.NaN,0,0,10));
     }
-    @Test void insideFallbackUsesTheActualIncomingLineNotARadialGuess() {
-        var hit=hit(5,3,0,-4,0,0,10);
-        assertEquals(0,hit.fraction());
-        assertEquals(Math.sqrt(91),hit.x(),1E-12);
-        assertEquals(3,hit.y(),1E-12);
+    @Test void entitiesAlreadyInsideTheShieldAreNotIntercepted() {
+        // This same geometric rule protects all internal entities without player, cargo or mod exceptions.
+        assertNull(hit(5,3,0,-4,0,0,10));
+        assertNull(hit(5,3,0,4,0,0,10));
+        assertNull(hit(0,0,0,0,0,0,10));
     }
     @Test void relativeVelocityAndContactIncludeTheMovingShieldCenter() {
         var hit=ShieldSweepMath.predict(11,0,0,0,0,0,0,0,0,2,0,0,10);

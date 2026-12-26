@@ -47,6 +47,7 @@ public class EnemyThrusterBlock extends DirectionalBlock implements EntityBlock 
             serverPlayer.openMenu(thruster, buffer -> {
                 buffer.writeBlockPos(pos);
                 buffer.writeDouble(thruster.getMaxTrailLength());
+                buffer.writeDouble(thruster.getTrailRetentionSeconds());
             });
         }
         return InteractionResult.sidedSuccess(level.isClientSide);

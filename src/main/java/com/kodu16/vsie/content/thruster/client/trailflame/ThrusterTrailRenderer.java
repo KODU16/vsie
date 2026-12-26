@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
+import org.joml.Vector3fc;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +33,13 @@ public final class ThrusterTrailRenderer {
 
     private ThrusterTrailRenderer() {
     }
+    private record TrailPoint(Vec3 position, float timeAlpha, int segment) {
+        TrailPoint(Vec3 position, float timeAlpha) { this(position, timeAlpha, 0); }
+        TrailPoint interpolate(TrailPoint other, double fraction) {
+            return new TrailPoint(position.lerp(other.position, fraction),
+                    (float) (timeAlpha + (other.timeAlpha - timeAlpha) * fraction), segment);
+        }
+    }
 
     public static void render(PoseStack poseStack, AbstractThrusterBlockEntity thruster, MultiBufferSource bufferSource) {
         render(poseStack, thruster, bufferSource, SEGMENTS, trailRadius(thruster), TRAIL_R, TRAIL_G, TRAIL_B, Double.POSITIVE_INFINITY);
@@ -41,6 +48,11 @@ public final class ThrusterTrailRenderer {
     // Enemy propulsion shares history, interpolation and buffering, changing only its section, color and length cap.
     public static void render(PoseStack poseStack, AbstractThrusterBlockEntity thruster, MultiBufferSource bufferSource,
                               int sides, float radius, float red, float green, float blue, double maxLength) {
+        render(poseStack, thruster, bufferSource, sides, radius, red, green, blue, maxLength, 0);
+    }
+
+    public static void render(PoseStack poseStack, AbstractThrusterBlockEntity thruster, MultiBufferSource bufferSource,
+                              int sides, float radius, float red, float green, float blue, double maxLength, float partialTick) {
         // Copied neighbor previews must not advance the real ship's position-keyed trail history.
         if (com.kodu16.vsie.content.worldobj.WorldObjPreviewScope.active()) return;
         List<Vec3> worldPoints = thruster.getTrailVerticesSnapshot();
@@ -48,60 +60,131 @@ public final class ThrusterTrailRenderer {
             return;
         }
         float alpha = thruster.getTrailAlpha();
+        boolean enemy = "enemy".equals(thruster.getthrustertype());
 
-        List<Vec3> trailPath = buildTrailPath(
-                worldPoints, thruster.getTrailRenderWorldPosition(), thruster.getTrailWorldOffset()
-        );
-        List<Vec3> smoothedWorldPoints = smoothTrail(trailPath);
-        if (Double.isFinite(maxLength)) smoothedWorldPoints = TrailLengthLimit.clipFromEnd(
-                smoothedWorldPoints, maxLength, Vec3::distanceTo, Vec3::lerp);
+        var alphas = thruster.getTrailVertexAlphas(partialTick);
+        List<TrailPoint> trailPath;
+        if (enemy) {
+            // Emitted points stay fixed, and their age is the only limit on the length of the wake.
+            trailPath = new ArrayList<>(worldPoints.size());
+            var segments = thruster.getTrailVertexSegments();
+            for (int i = 0; i < worldPoints.size(); i++)
+                trailPath.add(new TrailPoint(worldPoints.get(i), alphas.get(i), segments.get(i)));
+        } else {
+            trailPath = buildTrailPath(worldPoints, alphas, thruster.getTrailRenderWorldPosition(),
+                    thruster.getTrailWorldOffset(), thruster.hasLiveTrailHead());
+        }
+        List<TrailPoint> smoothedWorldPoints = enemy ? trailPath : smoothTrail(trailPath);
+        if (!enemy && Double.isFinite(maxLength)) smoothedWorldPoints = TrailLengthLimit.clipFromEnd(
+                smoothedWorldPoints, maxLength, (a, b) -> a.position.distanceTo(b.position), TrailPoint::interpolate);
+        // Short square exhausts need interior rings before both zero-alpha ends are evaluated.
+        if (!enemy && sides == 4) smoothedWorldPoints = TrailLengthLimit.refineForFade(smoothedWorldPoints, TrailPoint::interpolate);
         if (smoothedWorldPoints.size() < 2) {
             return;
         }
 
-        PoseStack.Pose last = poseStack.last();
-        Matrix4f pose = last.pose();
-        Matrix3f normal = last.normal();
-        Matrix4f inversePose = new Matrix4f(pose).invert();
+        // LevelRenderer already installs camera rotation in the global model-view matrix.
+        // World history is therefore submitted directly in camera-relative space, outside the BE's plot pose.
+        Matrix4f pose = enemy ? new Matrix4f() : poseStack.last().pose();
+        Matrix3f normal = enemy ? new Matrix3f() : poseStack.last().normal();
         Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        List<Vector3f> localPoints = toLocalPoints(smoothedWorldPoints, inversePose, camera);
-        renderTube(bufferSource.getBuffer(TRAIL_RENDER_TYPE), pose, normal, localPoints, radius, alpha,
-                trailPath.size(), sides, red, green, blue);
+        List<Vector3f> localPoints = toLocalPoints(smoothedWorldPoints.stream().map(TrailPoint::position).toList(), camera);
+        if (enemy) {
+            // A camera-facing wake needs one quad per frame segment, keeping dense immutable history inexpensive.
+            renderWakeRibbon(bufferSource.getBuffer(translucentbeamrendertype.ENEMY_WAKE), localPoints,
+                    smoothedWorldPoints, thruster.getflamewidth(), alpha, red, green, blue);
+            return;
+        }
+        if (!enemy) {
+            // Ordinary thrusters retain their original local-radius and non-unit ship-scale behavior.
+            Matrix4f inversePose = new Matrix4f(pose).invert();
+            for (var point : localPoints) inversePose.transformPosition(point);
+        }
+        RenderType type = enemy ? translucentbeamrendertype.ENEMY_WAKE : TRAIL_RENDER_TYPE;
+        renderTube(bufferSource.getBuffer(type), pose, normal, localPoints, radius, alpha,
+                trailPath.size(), sides, red, green, blue, smoothedWorldPoints, enemy);
     }
 
-    private static List<Vec3> buildTrailPath(List<Vec3> worldPoints, Vec3 renderHead, Vec3 trailOffset) {
-        List<Vec3> path = new ArrayList<>(worldPoints);
+    private static List<TrailPoint> buildTrailPath(List<Vec3> worldPoints, List<Float> alphas,
+                                                   Vec3 renderHead, Vec3 trailOffset, boolean liveHead) {
+        List<TrailPoint> path = new ArrayList<>(worldPoints.size() + DIRECTION_GUIDE_POINTS);
+        for (int i = 0; i < worldPoints.size(); i++)
+            path.add(new TrailPoint(worldPoints.get(i), i < alphas.size() ? alphas.get(i) : 1));
         if (path.isEmpty()) {
             return path;
         }
 
         // Function: replace the next-tick logical sample with the engine's current interpolated render position.
-        path.set(path.size() - 1, renderHead);
+        // Stopped engines retain the emitted path without drawing a fresh line to the moving nozzle.
+        if (!liveHead) return path;
+        float headAlpha = path.getLast().timeAlpha;
+        path.set(path.size() - 1, new TrailPoint(renderHead, headAlpha));
         if (trailOffset.lengthSqr() <= 1.0E-6D) {
             return path;
         }
         // Function: generated head points follow the live nozzle direction while older points stay at recorded world vertices.
         for (int i = 1; i <= DIRECTION_GUIDE_POINTS; i++) {
             double step = i / (double) DIRECTION_GUIDE_POINTS;
-            path.add(renderHead.add(trailOffset.scale(step)));
+            path.add(new TrailPoint(renderHead.add(trailOffset.scale(step)), headAlpha));
         }
         return path;
     }
 
-    private static List<Vec3> smoothTrail(List<Vec3> points) {
-        List<Vec3> smoothed = new ArrayList<>();
+    private static void renderWakeRibbon(VertexConsumer consumer, List<Vector3f> points, List<TrailPoint> samples,
+                                          float physicalRadius, float alpha, float red, float green, float blue) {
+        var client = Minecraft.getInstance();
+        var view = com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix();
+        double projection = Math.abs(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix().m11());
+        int height = client.getWindow().getHeight();
+        Vector3f previous = new Vector3f(), side = new Vector3f(), a = new Vector3f(), b = new Vector3f();
+        boolean joined = false;
+        for (int i = 0; i + 1 < points.size(); i++) {
+            var from = points.get(i); var to = points.get(i + 1);
+            var first = samples.get(i); var last = samples.get(i + 1);
+            if (first.segment != last.segment || from.distanceSquared(to) <= 1E-10f) { joined = false; continue; }
+            float r0 = EnemyTrailVisibility.radius(physicalRadius, from.length(), projection, height);
+            float r1 = EnemyTrailVisibility.radius(physicalRadius, to.length(), projection, height);
+            double d0 = -(view.m02() * from.x + view.m12() * from.y + view.m22() * from.z + view.m32());
+            double d1 = -(view.m02() * to.x + view.m12() * to.y + view.m22() * to.z + view.m32());
+            var clip = TrailRibbonGeometry.clipNear(d0, d1, .05 + Math.max(r0, r1));
+            if (clip == null) { joined = false; continue; }
+            a.set(from).lerp(to, (float) clip.start()); b.set(from).lerp(to, (float) clip.end());
+            if (clip.start() > 0) joined = false;
+            TrailRibbonGeometry.side(a, b, joined ? previous : null, side);
+            Vector3fc startSide = joined ? previous : side;
+            float width0 = (float) (r0 + (r1 - r0) * clip.start());
+            float width1 = (float) (r0 + (r1 - r0) * clip.end());
+            float opacity0 = alpha * (float) (first.timeAlpha + (last.timeAlpha - first.timeAlpha) * clip.start());
+            float opacity1 = alpha * (float) (first.timeAlpha + (last.timeAlpha - first.timeAlpha) * clip.end());
+            ribbonVertex(consumer, a, startSide, width0, opacity0, red, green, blue);
+            ribbonVertex(consumer, a, startSide, -width0, opacity0, red, green, blue);
+            ribbonVertex(consumer, b, side, -width1, opacity1, red, green, blue);
+            ribbonVertex(consumer, b, side, width1, opacity1, red, green, blue);
+            previous.set(side); joined = clip.end() == 1;
+        }
+    }
+
+    private static void ribbonVertex(VertexConsumer consumer, Vector3fc center, Vector3fc side, float radius,
+                                      float alpha, float red, float green, float blue) {
+        consumer.addVertex(center.x() + side.x() * radius, center.y() + side.y() * radius,
+                center.z() + side.z() * radius).setColor(red, green, blue, alpha).setNormal(0, 1, 0);
+    }
+
+    private static List<TrailPoint> smoothTrail(List<TrailPoint> points) {
+        List<TrailPoint> smoothed = new ArrayList<>();
         if (points.isEmpty()) {
             return smoothed;
         }
 
         for (int i = 0; i < points.size() - 1; i++) {
-            Vec3 p0 = points.get(Math.max(0, i - 1));
-            Vec3 p1 = points.get(i);
-            Vec3 p2 = points.get(i + 1);
-            Vec3 p3 = points.get(Math.min(points.size() - 1, i + 2));
+            TrailPoint p0 = points.get(Math.max(0, i - 1));
+            TrailPoint p1 = points.get(i);
+            TrailPoint p2 = points.get(i + 1);
+            TrailPoint p3 = points.get(Math.min(points.size() - 1, i + 2));
             for (int step = 0; step < SMOOTH_STEPS; step++) {
                 float t = step / (float) SMOOTH_STEPS;
-                smoothed.add(catmullRom(p0, p1, p2, p3, t));
+                smoothed.add(new TrailPoint(catmullRom(p0.position, p1.position, p2.position, p3.position, t),
+                        p1.timeAlpha + (p2.timeAlpha - p1.timeAlpha) * t));
             }
         }
         smoothed.add(points.get(points.size() - 1));
@@ -115,25 +198,21 @@ public final class ThrusterTrailRenderer {
         return new Vec3(x, y, z);
     }
 
-    private static List<Vector3f> toLocalPoints(List<Vec3> worldPoints, Matrix4f inversePose, Vec3 camera) {
+    private static List<Vector3f> toLocalPoints(List<Vec3> worldPoints, Vec3 camera) {
         List<Vector3f> localPoints = new ArrayList<>(worldPoints.size());
+        var origin = new org.joml.Vector3d(camera.x, camera.y, camera.z);
         for (Vec3 worldPoint : worldPoints) {
-            Vector4f renderSpace = new Vector4f(
-                    (float) (worldPoint.x - camera.x),
-                    (float) (worldPoint.y - camera.y),
-                    (float) (worldPoint.z - camera.z),
-                    1.0F
-            );
-            inversePose.transform(renderSpace);
-            localPoints.add(new Vector3f(renderSpace.x(), renderSpace.y(), renderSpace.z()));
+            localPoints.add(TrailRenderSpace.point(new org.joml.Vector3d(worldPoint.x, worldPoint.y, worldPoint.z), origin));
         }
         return localPoints;
     }
 
     private static void renderTube(VertexConsumer vc, Matrix4f pose, Matrix3f normal, List<Vector3f> points,
                                    float radius, float alpha, int sourcePointCount,
-                                   int sides, float red, float green, float blue) {
+                                   int sides, float red, float green, float blue, List<TrailPoint> agePoints, boolean enemy) {
         int lastIndex = points.size() - 1;
+        Vector3f previousRight = null;
+        Vector3f previousUp = null;
         for (int i = 0; i < lastIndex; i++) {
             Vector3f current = points.get(i);
             Vector3f next = points.get(i + 1);
@@ -148,8 +227,12 @@ public final class ThrusterTrailRenderer {
             // A square exhaust retains the nozzle's exact side length; brightness alone fades at its ends.
             float startRadius = sides == 4 ? radius : radiusAt(i / (float) lastIndex, radius, sourcePointCount);
             float endRadius = sides == 4 ? radius : radiusAt((i + 1) / (float) lastIndex, radius, sourcePointCount);
-            float startAlpha = alphaAt(i / (float) lastIndex, alpha, sourcePointCount);
-            float endAlpha = alphaAt((i + 1) / (float) lastIndex, alpha, sourcePointCount);
+            float startFade = enemy ? 1 : sides == 4 ? EnemyTrailVisibility.spatialOpacity(i / (float) lastIndex)
+                    : alphaAt(i / (float) lastIndex, 1, sourcePointCount);
+            float endFade = enemy ? 1 : sides == 4 ? EnemyTrailVisibility.spatialOpacity((i + 1) / (float) lastIndex)
+                    : alphaAt((i + 1) / (float) lastIndex, 1, sourcePointCount);
+            float startAlpha = alpha * startFade * agePoints.get(i).timeAlpha;
+            float endAlpha = alpha * endFade * agePoints.get(i + 1).timeAlpha;
 
             for (int seg = 0; seg < sides; seg++) {
                 float angleOffset = sides == 4 ? M_2PI / 8 : 0;
@@ -157,14 +240,21 @@ public final class ThrusterTrailRenderer {
                 float angle1 = seg / (float) sides * M_2PI + angleOffset;
                 float angle2 = (seg + 1) / (float) sides * M_2PI + angleOffset;
                 float r1 = startRadius * cornerRadius, r2 = endRadius * cornerRadius;
-                Vector3f a = ringPoint(current, right, up, r1, angle1);
-                Vector3f b = ringPoint(current, right, up, r1, angle2);
+                // Reuse the prior end ring at joins so turns do not open cracks between quads.
+                Vector3f startRight = previousRight == null ? right : previousRight;
+                Vector3f startUp = previousUp == null ? up : previousUp;
+                Vector3f a = ringPoint(current, startRight, startUp, r1, angle1);
+                Vector3f b = ringPoint(current, startRight, startUp, r1, angle2);
                 Vector3f c = ringPoint(next, right, up, r2, angle2);
                 Vector3f d = ringPoint(next, right, up, r2, angle1);
                 vertex(vc, pose, normal, a, startAlpha, red, green, blue);
                 vertex(vc, pose, normal, b, startAlpha, red, green, blue);
                 vertex(vc, pose, normal, c, endAlpha, red, green, blue);
                 vertex(vc, pose, normal, d, endAlpha, red, green, blue);
+            }
+            if (enemy) {
+                previousRight = right;
+                previousUp = up;
             }
         }
     }

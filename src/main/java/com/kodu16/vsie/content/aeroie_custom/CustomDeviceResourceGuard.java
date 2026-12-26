@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -24,6 +25,16 @@ public final class CustomDeviceResourceGuard {
         if (definition == null) return false;
         try { return firstMissingObj(definition).isEmpty(); }
         catch (IllegalArgumentException ex) { return false; }
+    }
+
+    /** Verify native geometry on the server as the external file can change after import. */
+    public static boolean exceedsPlacementBoneLimit(CustomDeviceDefinition definition) throws IOException {
+        if (definition.exceedsPlacementBoneLimit()) return true;
+        if (!definition.isGeckoAsset()) return false;
+        Path geometry = CustomDeviceStorage.resolveResource(definition.deviceType, definition.geckoModel);
+        int boneCount = CustomGeckoAsset.readGeometry(geometry, !"decoration".equals(definition.deviceType))
+                .getAsJsonArray("bones").size();
+        return boneCount > com.kodu16.vsie.config.CustomDeviceServerConfig.placementBoneLimit(true);
     }
 
     public static Optional<String> firstMissingObj(CustomDeviceDefinition definition) {

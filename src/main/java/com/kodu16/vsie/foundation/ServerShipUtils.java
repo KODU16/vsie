@@ -18,6 +18,33 @@ import javax.annotation.Nullable;
 
 public final class ServerShipUtils {
 
+    /** Seat passengers remain in plot coordinates; AI and navigation always need world coordinates. */
+    public static Vec3 entityWorldPosition(net.minecraft.world.entity.Entity entity) {
+        SubLevel ship = getSubLevelAtBlockPos(entity.level(), entity.blockPosition());
+        return ship == null ? entity.position() : ship.logicalPose().transformPosition(entity.position());
+    }
+
+    public static Vec3 entityWorldEyePosition(net.minecraft.world.entity.Entity entity) {
+        SubLevel ship = getSubLevelAtBlockPos(entity.level(), entity.blockPosition());
+        return ship == null ? entity.getEyePosition() : ship.logicalPose().transformPosition(entity.getEyePosition());
+    }
+
+    public static Vec3 entityWorldVelocity(net.minecraft.world.entity.Entity entity) {
+        Vec3 relative = entity.getDeltaMovement().scale(20.0D);
+        SubLevel ship = getSubLevelAtBlockPos(entity.level(), entity.blockPosition());
+        if (!(ship instanceof ServerSubLevel serverShip)) return relative;
+        Vector3d velocity = ship.logicalPose().transformNormal(new Vector3d(relative.x, relative.y, relative.z));
+        RigidBodyHandle body = RigidBodyHandle.of(serverShip);
+        Vec3 center = getCenterOfMassWorld(serverShip);
+        if (body == null || !body.isValid() || center == null) return Vec3.ZERO;
+        // A seated player's local delta is zero even while the carrier is translating and rotating.
+        Vec3 world = entityWorldPosition(entity);
+        Vector3d lever = new Vector3d(world.x - center.x, world.y - center.y, world.z - center.z);
+        velocity.add(body.getLinearVelocity(new Vector3d()))
+                .add(body.getAngularVelocity(new Vector3d()).cross(lever));
+        return new Vec3(velocity.x, velocity.y, velocity.z);
+    }
+
     public static void applyWorldForceAndTorqueAtCenterOfMass(
             ServerSubLevel subLevel,
             Vector3dc worldImpulse,

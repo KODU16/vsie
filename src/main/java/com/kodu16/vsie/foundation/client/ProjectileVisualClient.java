@@ -31,6 +31,7 @@ import java.util.*;
 public final class ProjectileVisualClient {
     private static final Map<UUID, Visual> VISUALS = new HashMap<>();
     private static final Map<UUID, Integer> STOPPED = new HashMap<>();
+    private static final Set<UUID> CBC_TRACERS = new HashSet<>();
     // Retired anchors remain owned until Photon finishes their tails, including world-change cleanup.
     private static final Set<Marker> OWNED_ANCHORS = new HashSet<>();
     private static final Map<Marker,Integer> RETIRING_ANCHORS = new HashMap<>();
@@ -46,6 +47,7 @@ public final class ProjectileVisualClient {
         double eyeHeight;
         int age, ageClock, fxStart = Integer.MAX_VALUE, fxEnd;
         List<ProjectileFxSpec> specifications = List.of();
+        boolean cbc;
         Visual(ClientLevel level, UUID id, Vec3 position) {
             anchor = new Marker(EntityType.MARKER, level);
             // Entity.equals/hashCode use the numeric id; avoid collisions with native server entity FX caches.
@@ -84,6 +86,27 @@ public final class ProjectileVisualClient {
         return visual == null || visual.anchor != anchor
                 || (!STOPPED.containsKey(anchor.getUUID()) && visual.effects.add(fx.getFxLocation()));
     }
+    public static boolean isEnemyCbc(Entity entity) {
+        // Native spawn metadata covers autocannons and the interval before the independent visual packet arrives.
+        return entity instanceof com.kodu16.vsie.foundation.projectile.EnemyCbcIdentity identity && identity.aeroie$isEnemyShell()
+                || CBC_TRACERS.contains(entity.getUUID());
+    }
+
+    public static void acceptCbc(ProjectileVisualS2CPacket packet) {
+        ClientLevel client = Minecraft.getInstance().level;
+        if (client == null || !client.dimension().location().equals(packet.dimension())) return;
+        level(client);
+        CBC_TRACERS.add(packet.projectile());
+        if (!packet.stopped() && !STOPPED.containsKey(packet.projectile())) {
+            Visual visual = VISUALS.computeIfAbsent(packet.projectile(), id -> new Visual(client, id, packet.position()));
+            visual.cbc = true;
+            visual.fxStart = 0; visual.fxEnd = Integer.MAX_VALUE;
+            visual.specifications = List.of(new ProjectileFxSpec(com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonTracerEffects.TRAIL));
+            visual.anchor.setDeltaMovement(packet.velocity());
+        }
+        accept(packet);
+    }
+
     public static void accept(ProjectileVisualS2CPacket packet) {
         ClientLevel client = Minecraft.getInstance().level;
         if (client == null || !client.dimension().location().equals(packet.dimension())) return;
@@ -94,6 +117,7 @@ public final class ProjectileVisualClient {
             if (visual != null) {
                 // Commit the authoritative endpoint before allowing Photon tails to age out naturally.
                 visual.anchor.setPos(packet.position()); visual.motion.stop();
+                if (visual.cbc) visual.anchor.setDeltaMovement(Vec3.ZERO);
                 visual.anchor.xo = visual.anchor.xOld = packet.position().x;
                 visual.anchor.yo = visual.anchor.yOld = packet.position().y;
                 visual.anchor.zo = visual.anchor.zOld = packet.position().z;
@@ -145,8 +169,10 @@ public final class ProjectileVisualClient {
             if (visual.effects.contains(spec.id())) continue;
             FX fx = vsieFxHelper.resolveFx(spec.id());
             if (fx == null) continue;
-            var effect = new ProjectileEffectExecutor(fx, currentLevel, visual.anchor,
-                    spec.alignY() ? EntityEffectExecutor.AutoRotate.NONE : EntityEffectExecutor.AutoRotate.XROT);
+            ProjectileEffectExecutor effect = visual.cbc
+                    ? new com.kodu16.vsie.content.misc.enemy_cannon.client.EnemyCannonTrailExecutor(fx, currentLevel, visual.anchor)
+                    : new ProjectileEffectExecutor(fx, currentLevel, visual.anchor,
+                        spec.alignY() ? EntityEffectExecutor.AutoRotate.NONE : EntityEffectExecutor.AutoRotate.XROT);
             effect.setScale(new Vector3f(spec.scale()));
             effect.setRotation(new Quaternionf().rotateX((float) Math.toRadians(spec.rotX()))
                     .rotateY((float) Math.toRadians(spec.rotY())).rotateZ((float) Math.toRadians(spec.rotZ())));
@@ -170,6 +196,7 @@ public final class ProjectileVisualClient {
             entry.getKey().discard(); return true;
         });
         STOPPED.values().removeIf(expiry -> expiry < clock);
+        CBC_TRACERS.removeIf(id -> !VISUALS.containsKey(id) && !STOPPED.containsKey(id));
         OWNED_ANCHORS.removeIf(anchor -> anchor.isRemoved() && !EntityEffectExecutor.CACHE.containsKey(anchor));
         var iterator = VISUALS.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -197,13 +224,25 @@ public final class ProjectileVisualClient {
         }
     }
     @SubscribeEvent public static void render(net.neoforged.neoforge.client.event.RenderLevelStageEvent event) {
-        if (event.getStage() != net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+        boolean cannonPass = event.getStage() == net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_PARTICLES;
+        if (!cannonPass && event.getStage() != net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
         var minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
         Vec3 camera = event.getCamera().getPosition();
         var buffers = minecraft.renderBuffers().bufferSource();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        boolean drewCannon = false;
         for (var visual : VISUALS.values()) {
+            if (cannonPass) {
+                if (visual.cbc && !visual.anchor.isRemoved()) {
+                    // Share the late main-target pass with wakes so Fabulous cannot clear this batch later.
+                    com.kodu16.vsie.content.misc.enemy_cannon.client.EnemyCannonTracerRenderer.render(
+                            visual.anchor, partial, event.getCamera(),
+                            buffers.getBuffer(com.kodu16.vsie.foundation.translucentbeamrendertype.ENEMY_EXHAUST));
+                    drewCannon = true;
+                }
+                continue;
+            }
             Entity model = visual.model;
             if (model == null || model.isRemoved()) continue;
             // Render the existing bullet/Gecko renderer directly, independent of entity and chunk visibility lists.
@@ -213,6 +252,8 @@ public final class ProjectileVisualClient {
             minecraft.getEntityRenderDispatcher().render(model,x,y,z,model.getYRot(),partial,event.getPoseStack(),buffers,
                     minecraft.getEntityRenderDispatcher().getPackedLightCoords(model,partial));
         }
+        if (drewCannon) AeroIEEffectRenderPolicy.renderUnlimited(AeroIEPhotonRenderState.INSTANCE,
+                () -> buffers.endBatch(com.kodu16.vsie.foundation.translucentbeamrendertype.ENEMY_EXHAUST));
     }
     private static void clear() {
         VISUALS.values().forEach(v -> {
@@ -225,7 +266,7 @@ public final class ProjectileVisualClient {
             if (effects != null) effects.forEach(effect -> { if (effect.getRuntime() != null) effect.getRuntime().destroy(true); });
         }
         OWNED_ANCHORS.clear(); RETIRING_ANCHORS.clear();
-        VISUALS.clear(); STOPPED.clear(); clock = 0;
+        VISUALS.clear(); STOPPED.clear(); CBC_TRACERS.clear(); clock = 0;
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) { clear(); currentLevel = null; }
 }

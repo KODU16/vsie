@@ -5,10 +5,13 @@
   "plugin": "com.kodu16.vsie.mixin.OptionalCbcMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
+    "CreateSymmetryPlacementMixin",
     "ServerTickPerformanceMixin",
+    "DeepSpaceNoTerrainTicketMixin",
     "BlockDynamicShapeAccessor",
     "VehicleWheelMountMixin",
     "SableControllerTrackingMixin",
+    "SableSpaceVerticalBoundsMixin",
     "SableWorldObjSolidMixin",
     "SableWorldObjMassMixin",
     "CollisionCacheBlockChangeMixin",
@@ -19,6 +22,8 @@
     "EnemyCbcProjectileLaunchMixin",
     "CbcCachedRayMixin",
     "CbcCachedProjectileMixin",
+    "CbcEnemyIdentityMixin",
+    "CbcEnemyImpactFuzeMixin",
     "CbcCachedBurstMixin",
     "CbcCachedSmokeMixin",
     "CbcNoChunkLoadingMixin",
@@ -39,6 +44,10 @@
     "IceCreamHoseDrainingMixin"
   ],
   "client": [
+    "SoundEngineRegistryMixin",
+    "ResourcePackRecoveryMixin",
+    "CbcEnemySmokeMixin",
+    "CbcEnemyTracerLightMixin",
     "ClientFramePerformanceMixin",
     "SableControllerRenderMixin",
     "SableControllerCullMixin",

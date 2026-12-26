@@ -144,10 +144,16 @@ public final class TerrainCollisionCache {
     private int editBatchDepth;
     private final Set<Key> editedChunks = new HashSet<>();
 
-    public static EditBatch batchEdits(ServerLevel level) { return new EditBatch(get(level)); }
+    public static EditBatch batchEdits(ServerLevel level) {
+        // Sable-only space impacts need no ordinary terrain cache or background filesystem scan.
+        return new EditBatch(SpaceProjectileTerrain.isSpace(level) && level.getForcedChunks().isEmpty() ? null : get(level));
+    }
     public static final class EditBatch implements AutoCloseable {
         private TerrainCollisionCache cache;
-        private EditBatch(TerrainCollisionCache cache) { this.cache=cache; cache.editBatchDepth++; }
+        private EditBatch(TerrainCollisionCache cache) {
+            this.cache = cache;
+            if (cache != null) cache.editBatchDepth++;
+        }
         @Override public void close() {
             if (cache == null) return;
             if (--cache.editBatchDepth == 0) cache.editedChunks.clear();
@@ -279,6 +285,7 @@ public final class TerrainCollisionCache {
 
     /** Warm the existing async cache before a native CBC tick; disk latency never advances half a collision step. */
     public void prepareCbcLine(ServerLevel level, Vec3 from, Vec3 to) {
+        if (SpaceProjectileTerrain.isSpace(level)) return;
         int[] previous = {Integer.MIN_VALUE, Integer.MIN_VALUE};
         CollisionRay.trace(from.x,from.y,from.z,to.x,to.y,to.z,(x,y,z) -> {
             int cx=x>>4, cz=z>>4;
@@ -315,6 +322,7 @@ public final class TerrainCollisionCache {
 
     /** Coarse candidates only: already loaded terrain is always evaluated by CBC's exact native ray. */
     public BlockHitResult clipCbcUnloaded(ServerLevel level, Vec3 from, Vec3 to) {
+        if (SpaceProjectileTerrain.isSpace(level)) return ProjectileFlightManager.miss(from, to);
         CollisionRay.Hit hit = CollisionRay.trace(from.x,from.y,from.z,to.x,to.y,to.z,new CollisionRay.Solid() {
             int cx=Integer.MIN_VALUE, cz=Integer.MIN_VALUE;
             CollisionSnapshot snapshot;
@@ -333,6 +341,16 @@ public final class TerrainCollisionCache {
     }
 
     public BlockHitResult clip(ServerLevel level, Vec3 from, Vec3 to) {
+        return SpaceProjectileTerrain.clip(level, from, to);
+    }
+
+    BlockHitResult clipTerrain(ServerLevel level, Vec3 from, Vec3 to) {
+        return clipTerrain(level, from, to, null, false);
+    }
+
+    // Beams use the resident coarse mask, but require an exact loaded hit and never wait for disk reads.
+    public BlockHitResult clipTerrain(ServerLevel level, Vec3 from, Vec3 to,
+                                      net.minecraft.world.level.ClipContext beam, boolean fluids) {
         NonLoadingView view = new NonLoadingView(level);
         BlockHitResult[] refined = {null};
         String dimension = level.dimension().location().toString();
@@ -341,15 +359,37 @@ public final class TerrainCollisionCache {
             LevelChunk chunk;
             CollisionSnapshot snapshot;
             @Override public boolean test(int x, int y, int z) {
+                // A clipped boundary can touch its neighboring chunk, which remains transparent unless designated.
+                if (!SpaceProjectileTerrain.designated(level, x >> 4, z >> 4)) return false;
                 if (cx != (x >> 4) || cz != (z >> 4)) {
                     cx = x >> 4; cz = z >> 4;
                     chunk = level.getChunkSource().getChunkNow(cx, cz);
                     Key key = new Key(dimension,cx,cz);
-                    snapshot = chunk == null ? read(key) : resident.get(key);
+                    snapshot = chunk == null ? (beam == null ? read(key) : null) : resident.get(key);
                     // A first ray must not turn an in-progress disk warmup into a needless terrain rescan.
                     if (chunk != null && snapshot == null && !dirty.contains(key)) warming.add(key);
                 }
                 if (snapshot == null && chunk == null) return false;
+                if (beam != null) {
+                    if (chunk == null || level.isOutsideBuildHeight(y)) return false;
+                    var section = chunk.getSection(level.getSectionIndex(y));
+                    if (section.hasOnlyAir()) return false;
+                    if (snapshot != null && !(fluids ? snapshot.cbcCandidateAt(x,y,z) : snapshot.solidAt(x,y,z))) return false;
+                    // Collision shapes and waterlogged blocks can occupy only part of a cached cell.
+                    BlockPos origin = new BlockPos(x,y,z);
+                    for (BlockPos pos : BlockPos.betweenClosed(origin, origin.offset(3,3,3))) {
+                        var state = chunk.getBlockState(pos);
+                        if (state.isAir()) continue;
+                        var hit = beam.getBlockShape(state,view,pos).clip(from,to,pos);
+                        if (fluids) {
+                            var fluid = beam.getFluidShape(state.getFluidState(),view,pos).clip(from,to,pos);
+                            if (fluid != null && (hit == null || from.distanceToSqr(fluid.getLocation()) < from.distanceToSqr(hit.getLocation()))) hit = fluid;
+                        }
+                        if (hit != null && (refined[0] == null || from.distanceToSqr(hit.getLocation()) < from.distanceToSqr(refined[0].getLocation())))
+                            refined[0] = new BlockHitResult(hit.getLocation(),hit.getDirection(),pos.immutable(),hit.isInside());
+                    }
+                    return refined[0] != null;
+                }
                 if (snapshot != null && !snapshot.solidAt(x,y,z)) return false;
                 // Loaded cells can contain entities in their air portion; do not collide at the coarse cell edge.
                 if (chunk != null) {
@@ -498,6 +538,7 @@ public final class TerrainCollisionCache {
             });
             return;
         }
+        if (!SpaceProjectileTerrain.designated(level, pos.getX() >> 4, pos.getZ() >> 4)) return;
         if (ServerShipUtils.getSubLevelAtBlockPos(level, pos) != null) return;
         TerrainCollisionCache cache = get(level);
         Key key = key(level, pos.getX() >> 4, pos.getZ() >> 4);
@@ -512,6 +553,7 @@ public final class TerrainCollisionCache {
                 level.getServer().execute(() -> onChunkLoad(event));
                 return;
             }
+            if (!SpaceProjectileTerrain.designated(level, chunk.getPos().x, chunk.getPos().z)) return;
             if (ServerShipUtils.getSubLevelAtBlockPos(level, chunk.getPos().getWorldPosition()) != null) return;
             TerrainCollisionCache cache = get(level);
             Key key = key(level, chunk.getPos().x, chunk.getPos().z);
@@ -531,6 +573,7 @@ public final class TerrainCollisionCache {
 
     public static void onChunkUnload(ChunkEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level && event.getChunk() instanceof LevelChunk chunk) {
+            if (!SpaceProjectileTerrain.designated(level, chunk.getPos().x, chunk.getPos().z)) return;
             TerrainCollisionCache cache = get(level);
             Key key = key(level, chunk.getPos().x, chunk.getPos().z);
             if (!cache.dirty.contains(key) && !cache.warming.contains(key)) return;

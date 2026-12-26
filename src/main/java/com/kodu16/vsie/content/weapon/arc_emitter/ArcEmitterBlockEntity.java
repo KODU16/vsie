@@ -27,7 +27,8 @@ public class ArcEmitterBlockEntity extends AbstractWeaponBlockEntity {
 
     @Override
     public float getmaxrange() {
-        return 1024;
+        // Keep energy weapons on the shared long-range limit.
+        return ENERGY_WEAPON_RANGE;
     }
 
     @Override
@@ -57,17 +58,12 @@ public class ArcEmitterBlockEntity extends AbstractWeaponBlockEntity {
         Vec3 firePos = getRaycastStart();
         Vec3 hitPos = getTargetpos();
         playArcLighteningFx(firePos, hitPos);
+        if (hitBeamEntity(serverLevel)) return;
         if (hasRaycastHit()) {
-            if (breaksBlocksEnabled()) {
-                destroyBlocksInRadius(serverLevel, BlockPos.containing(hitPos), BLOCK_BREAK_RADIUS);
+            if (breaksBlocksEnabled() && beamProfile().blocks()) {
+                destroyBlocksInRadius(serverLevel, getRaycastHitBlockPos(), (int)beamProfile().size(BLOCK_BREAK_RADIUS));
             }
-            serverLevel.explode(
-                    null,
-                    hitPos.x, hitPos.y, hitPos.z,
-                    3.0F,
-                    false,
-                    Level.ExplosionInteraction.NONE
-            );
+            beamProfile().blast(serverLevel,null,hitPos,3);
         }
     }
 
@@ -80,6 +76,8 @@ public class ArcEmitterBlockEntity extends AbstractWeaponBlockEntity {
                         continue;
                     }
                     BlockPos targetPos = center.offset(x, y, z);
+                    // An enlarged blast must not load distant terrain.
+                    if (!level.isLoaded(targetPos)) continue;
                     BlockState state = level.getBlockState(targetPos);
                     if (state.isAir() || state.getDestroySpeed(level, targetPos) < 0.0F) {
                         continue;

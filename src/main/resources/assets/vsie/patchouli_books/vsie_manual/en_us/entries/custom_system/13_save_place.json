@@ -1,0 +1,23 @@
+{
+  "name": "13 · Saving and Placing",
+  "icon": "vsie:custom_turret_placer",
+  "category": "vsie:custom_system",
+  "sortnum": 13,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Saving",
+      "text": "Click Save at the top of the editor, enter a file name, and choose a folder; leave it blank for the default location (native definitions in geckolib/definitions, OBJ definitions in a folder named after the file), or type a new folder.$(br2)Display name, ID, and file name are three different things: the name is for readers, the ID distinguishes definitions, the file name sets the save path. Make all three unique and recognizable.$(br2)Load the definition back once to confirm resources and settings survived. A visible preview does not mean the work was saved."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Selecting and Placing",
+      "text": "Switch the wheel to Custom Device Placer (permission level 2). Shift-right-click opens the selector: pick a definition on the left, inspect the preview (left-drag rotates, right- or middle-drag pans, scroll zooms), and confirm Load.$(br2)An ordinary right-click places according to the mounting face. Filter by turret, weapon, thruster, or decoration; by default only usable definitions are listed — tick Show non-AeroIE custom components to see other folders."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Hook Up to the Ship",
+      "text": "After placing, connect the device following the Control Seat chapter and supply its energy, ammunition, or fuel.$(br2)Check orientation, emission points, and consumption on a small structure before mounting it on a large ship.$(br2)Panning and zooming the preview only affect your view; they never change the mounting position or the definition's size."
+    }
+  ]
+}

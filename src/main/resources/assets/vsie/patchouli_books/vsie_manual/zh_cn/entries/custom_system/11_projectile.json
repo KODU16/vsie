@@ -1,0 +1,18 @@
+{
+  "name": "11 · 弹射物外观",
+  "icon": "minecraft:arrow",
+  "category": "vsie:custom_system",
+  "sortnum": 11,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "绑定弹体模型",
+      "text": "给自定义炮塔或武器选「实体武器」后，在设备属性里用「弹射物模型 → 选择模型」绑定额外外观。$(br2)三种来源：OBJ 模型包（可切换 turret / weapon / thruster / decoration / components 目录）、已保存的装饰类型自定义模型、独立 GeckoLib 模型（放进 AeroIE_custom/decoration/geckolib）。$(br2)弹射物也可以指定一个自身的Photon特效。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "朝向与参数",
+      "text": "模型前方为局部 −Z，会跟随弹道方向转动。可设偏移和 XYZ 旋转，整体大小仍由设备属性里的「弹射物缩放」控制。$(br2)使用装饰模型时，保存的是当前几何与骨骼的快照：改动源装饰不会影响已保存的弹体，若要更新，请重新指定。"
+    }
+  ]
+}

@@ -79,7 +79,7 @@ public final class EnemyMassChangeRenderer {
             if (MC.options.hideGui || MC.screen != null) continue;
             Vec3 center = centers.computeIfAbsent(notice.packet().ship(), id -> resolveCenter(notice.packet()));
             Vec3 offset = center.subtract(camera);
-            if (offset.lengthSqr() > 1024.0 * 1024.0) continue;
+            // Every same-dimension observer may see the notice; projection alone controls visibility.
             var point = HudProjection.point(new Vector3d(offset.x, offset.y, offset.z),
                     event.getModelViewMatrix(), event.getProjectionMatrix(), width, height);
             if (point == null || point.x() < 0 || point.x() > width || point.y() < 0 || point.y() > height) continue;

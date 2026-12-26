@@ -56,6 +56,26 @@ public final class CustomDeviceGeoResources {
         }
     }
 
+    /** A separate cache key keeps per-project pivot overrides out of other devices sharing the same geometry. */
+    public static ResourceLocation toResourceLocation(CustomDeviceDefinition definition) {
+        String key=CustomNativePivotGeometry.signature(definition);
+        return toResourceLocation(definition.deviceType,definition.geckoModel+(key.isEmpty()?"":"_pivots_"+key));
+    }
+    public static boolean ensureLoaded(CustomDeviceDefinition definition) {
+        if(CustomNativePivotGeometry.signature(definition).isEmpty())return ensureLoaded(definition.deviceType,definition.geckoModel);
+        try {
+            Path path=CustomDeviceStorage.resolveResource(definition.deviceType,definition.geckoModel);
+            var location=toResourceLocation(definition);var modified=Files.getLastModifiedTime(path);
+            if(modified.equals(MODIFIED.get(location)) && GeckoLibCache.getBakedModels().containsKey(location))return true;
+            var document=new JsonObject();document.addProperty("format_version","1.12.0");
+            var geometries=new JsonArray();geometries.add(CustomNativePivotGeometry.geometry(path,definition));
+            document.add("minecraft:geometry",geometries);
+            var model=KeyFramesAdapter.GEO_GSON.fromJson(document,Model.class);
+            cacheModel(location,BakedModelFactory.getForNamespace(NAMESPACE).constructGeoModel(GeometryTree.fromModel(model)));
+            MODIFIED.put(location,modified);return true;
+        } catch(Exception ignored){return false;}
+    }
+
     private static BakedGeoModel readModel(Path path, boolean nativeAsset, String deviceType) throws IOException {
         if (!Files.isRegularFile(path) || Files.size(path) > MAX_GEO_BYTES) {
             throw new IOException("Missing or oversized custom GeckoLib model file");

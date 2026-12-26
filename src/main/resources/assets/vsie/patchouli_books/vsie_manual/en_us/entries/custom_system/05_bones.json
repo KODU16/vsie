@@ -1,5 +1,5 @@
 {
-  "name": "05 · Bones and Emission Points",
+  "name": "05 · Bone Groups and Emission Points",
   "icon": "minecraft:target",
   "category": "vsie:custom_system",
   "sortnum": 5,
@@ -7,22 +7,22 @@
     {
       "type": "patchouli:text",
       "title": "Parents Move Children",
-      "text": "Children inherit parent position, rotation, and scale. Put stationary base geometry under root, yawing geometry under turret, and elevating geometry under cannon. Functional group names are part of the device contract; do not rename them just to tidy the list. Ordinary component bones may use custom names, without cyclic parenting."
+      "text": "Children inherit their parent's position, rotation, and scale, so the hierarchy is what expresses which part follows what: static base under root, yawing assembly under turret, elevating assembly under cannon, barrel body under long_cannon.$(br2)Functional group names are part of the device contract — do not rename them for tidiness. Ordinary bones may be named freely, but parenting must not form a cycle.$(br2)Bone limits: 64 for OBJ parts, 256 for native GeckoLib."
     },
     {
       "type": "patchouli:text",
-      "title": "Basic OBJ Hierarchies",
-      "text": "Turret: root → turret → cannon → long_cannon → firepoint1. Fixed weapon: root → firepoint1. Thruster: root → flamepoint1, with optional trailpoint1. Number emission points consecutively without gaps. Manage their count with add/remove actions. Place points at muzzles or exhausts; points need no visible mesh."
+      "title": "Required Hierarchy by Type",
+      "text": "OBJ turret: root → turret → cannon → long_cannon → firepoint1…, with firepoints as consecutive children of long_cannon.$(br2)OBJ weapon: root → firepoint1….$(br2)Thruster: root → flamepoint1…, with optional trailpoint1….$(br2)Decoration: no functional groups required.$(br2)Native GeckoLib turret: only root → turret → cannon, with firepoints under cannon."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Emission Points",
+      "text": "A firepoint is where bullets or beams leave the model. Add and remove them with + Firepoint / - Firepoint; numbering stays consecutive and cannot skip. Points need a position only — no visible mesh.$(br2)Turrets manage firepoints from the long_cannon group, so select it first; weapons manage them directly under root.$(br2)Firepoint Interval (ticks, default 1) sets the spacing when several muzzles fire in sequence. With zero firepoints the turret or weapon fires from the model origin — it works, but the shot leaves from the model's center, so give real parts proper firepoints."
     },
     {
       "type": "patchouli:text",
       "title": "Direction Conventions",
-      "text": "Assembled OBJ uses local +Z as its baseline emission direction; native GeckoLib uses local -Z. Each asset type receives a matching initial camera, so camera orientation requires no model edits. If actual firing points the wrong way, check the point and parent rotations and the authored forward axis."
-    },
-    {
-      "type": "patchouli:text",
-      "title": "Direction Conventions",
-      "text": "Orbiting the camera does not repair a definition."
+      "text": "World-assembled OBJ uses local +Z as its baseline firing direction; native GeckoLib uses local −Z. The editor marks it with an arrow.$(br2)A turret's barrel must be horizontal and point exactly along that axis, or both rotation and projectile direction will be wrong.$(br2)If the shot actually goes the wrong way, check the firepoint's and its parent's rotation, then the forward axis you exported from the modeling tool. Orbiting the camera never fixes it."
     }
   ]
 }

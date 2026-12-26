@@ -92,7 +92,7 @@ public class vsieBlockEntities {
                     .renderer(() -> CustomTurretGeoRenderer::new)
                     .register(),
                     Capabilities.ItemHandler.BLOCK,
-                    (blockEntity, side) -> blockEntity.getItemHandler());
+                    (blockEntity, side) -> blockEntity.logisticsHandler());
 
     public static final BlockEntityEntry<CustomWeaponBlockEntity> CUSTOM_WEAPON_BLOCK_ENTITY =
             withCapability(REGISTRATE.blockEntity("custom_weapon_block_entity", CustomWeaponBlockEntity::new)
@@ -100,7 +100,7 @@ public class vsieBlockEntities {
                     .renderer(() -> CustomDeviceGeoRenderer::new)
                     .register(),
                     Capabilities.ItemHandler.BLOCK,
-                    (blockEntity, side) -> blockEntity.getItemHandler());
+                    (blockEntity, side) -> blockEntity.logisticsHandler());
 
     public static final BlockEntityEntry<CustomThrusterBlockEntity> CUSTOM_THRUSTER_BLOCK_ENTITY =
             REGISTRATE.blockEntity("custom_thruster_block_entity", CustomThrusterBlockEntity::new)
@@ -354,6 +354,11 @@ public class vsieBlockEntities {
                     .validBlocks(vsieBlocks.ELECTRO_MAGNET_RAIL_TOP_BLOCK)
                     .renderer(() -> ElectroMagnetRailTopGeoRenderer::new)
                     .register();
+    // Autonomous seats share linked ownership but have a separate persisted controller type.
+    public static final BlockEntityEntry<com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity> AUTOMATIC_CONTROL_SEAT =
+            REGISTRATE.blockEntity("automatic_control_seat", com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity::new)
+                    .validBlocks(vsieBlocks.AUTOMATIC_CONTROL_SEAT).register();
+
     // Function: the orbit controller uses a vanilla JSON model and only needs a ticking server block entity.
     public static final BlockEntityEntry<EnemyCoreBlockEntity> ENEMY_CORE_BLOCK_ENTITY =
             REGISTRATE.blockEntity("enemy_core_block_entity", EnemyCoreBlockEntity::new)

@@ -30,14 +30,36 @@ final class CustomDevicePreviewFraming {
                 (bounds.minY + bounds.maxY) * 0.5F * scale);
     }
 
+    /** Measure the complete selected subtree in the selected bone's own coordinate space. */
+    static org.joml.Vector3f groupCenter(CustomDeviceDefinition definition,String group,org.joml.Matrix4f localFromModel) {
+        var copy=definition.copy();
+        for(var bone:copy.bones) {
+            var ancestor=bone;boolean included=false;
+            for(int depth=0;ancestor!=null && depth<copy.bones.size();depth++) {
+                if(group.equals(ancestor.id)){included=true;break;}ancestor=copy.findBone(ancestor.parent);
+            }
+            if(!included)bone.model="";
+        }
+        Bounds bounds=new Bounds(localFromModel);
+        if(copy.isGeckoAsset())CustomGeckoPreview.renderSubtree(copy,new PoseStack(),ignored->bounds,LightTexture.FULL_BRIGHT,group);
+        else CustomDeviceMeshRenderer.render(copy,new PoseStack(),ignored->bounds,LightTexture.FULL_BRIGHT);
+        if(!Float.isFinite(bounds.minX))return null;
+        return new org.joml.Vector3f((bounds.minX+bounds.maxX)*.5F,(bounds.minY+bounds.maxY)*.5F,(bounds.minZ+bounds.maxZ)*.5F);
+    }
+
     /** A measurement-only sink: no GPU buffers, animation ticks, or gameplay emitters are created. */
     private static final class Bounds implements VertexConsumer {
-        float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
-        float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
+        float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY, minZ=Float.POSITIVE_INFINITY;
+        float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY, maxZ=Float.NEGATIVE_INFINITY;
+        private final org.joml.Matrix4f localFromModel;
+        Bounds(){localFromModel=null;}
+        Bounds(org.joml.Matrix4f transform){localFromModel=new org.joml.Matrix4f(transform);}
         @Override public VertexConsumer addVertex(float x, float y, float z) {
-            if (Float.isFinite(x) && Float.isFinite(y)) {
+            if(localFromModel!=null){var point=localFromModel.transformPosition(new org.joml.Vector3f(x,y,z));x=point.x;y=point.y;z=point.z;}
+            if (Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z)) {
                 minX = Math.min(minX, x); maxX = Math.max(maxX, x);
                 minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+                minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
             }
             return this;
         }

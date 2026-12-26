@@ -82,7 +82,7 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
         super(menu, inv, title);
         // Function: ammo screens are wider while turret controls stay centered in the original 176 px panel.
         this.imageWidth = menu.hasAmmoSlots() ? AMMO_SCREEN_WIDTH : 176;
-        this.imageHeight = menu.hasAmmoSlots() ? AMMO_SCREEN_HEIGHT : 166;
+        this.imageHeight = menu.isMining() ? 301 : menu.hasAmmoSlots() ? AMMO_SCREEN_HEIGHT : 166;
         this.inventoryLabelY = 1000;
     }
 
@@ -97,7 +97,15 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
     @Override
     protected void renderBg(GuiGraphics guiGraphics, float partialTicks, int mouseX, int mouseY) {
         AbstractTurretBlockEntity turret = menu.getBlockEntity();
-        if (menu.hasAmmoSlots()) {
+        if (menu.isMining()) {
+            // Draw separators in the gaps between controls, labels and the three output rows.
+            int x = leftPos, y = topPos;
+            guiGraphics.fill(x,y,x+imageWidth,y+imageHeight,0xff373737);
+            guiGraphics.fill(x+1,y+1,x+imageWidth-2,y+imageHeight-2,0xffffffff);
+            guiGraphics.fill(x+3,y+3,x+imageWidth-3,y+imageHeight-3,0xffc6c6c6);
+            for (int line : new int[]{128,202})
+                guiGraphics.fill(x+9,y+line,x+imageWidth-9,y+line+1,0xff828282);
+        } else if (menu.hasAmmoSlots()) {
             // Function: ammo turrets use a taller baked background so the player inventory fits without ad-hoc fills.
             guiGraphics.blit(AMMO_TEXTURE, this.leftPos, this.topPos, 0, 0,
                     this.imageWidth, this.imageHeight, this.imageWidth, this.imageHeight);
@@ -128,6 +136,15 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
 
         boolean customHeavy = turret instanceof CustomTurretBlockEntity customTurret
                 && customTurret.usesHeavyControlSemantics();
+        if (menu.isMining()) {
+            // Use the same channel textures and synchronized bits as the weapon panel.
+            int mask = turret.getData().getChannelStatus();
+            for (int i = 0; i < 4; i++) {
+                String suffix = (mask & (1 << i)) != 0 ? "_on.png" : "_off.png";
+                var icon = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/gui/weapon/channel" + (i+1) + suffix);
+                guiGraphics.blit(icon,leftPos + controlOffsetX() + 23 + i*35,topPos + 71,0,0,20,20,20,20);
+            }
+        }
         if (!customHeavy) {
             guiGraphics.blit(iconHostile, this.leftPos + controlOffsetX() + TARGET_ICON_HOSTILE_X, this.topPos + TARGET_ICON_Y, 0, 0, 19, 19, 19, 19);
             guiGraphics.blit(iconPassive, this.leftPos + controlOffsetX() + TARGET_ICON_PASSIVE_X, this.topPos + TARGET_ICON_Y, 0, 0, 19, 19, 19, 19);
@@ -140,9 +157,9 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
     private void drawAmmoSlots(GuiGraphics guiGraphics) {
         // Function: non-energy turrets display exactly one 9-slot ammo row.
         int slotStartX = this.leftPos + TurretContainerMenu.INTERNAL_SLOT_X - 1;
-        int slotStartY = this.topPos + TurretContainerMenu.INTERNAL_SLOT_Y - 1;
-        for (int col = 0; col < TurretContainerMenu.INTERNAL_SLOT_COUNT; col++) {
-            guiGraphics.blit(SLOT_TEXTURE, slotStartX + col * 18, slotStartY, 0, 0, 18, 18, 18, 18);
+        int slotStartY = this.topPos + menu.outputY() - 1;
+        for (int col = 0; col < menu.internalCount(); col++) {
+            guiGraphics.blit(SLOT_TEXTURE, slotStartX + col % 9 * 18, slotStartY + col / 9 * 18, 0, 0, 18, 18, 18, 18);
         }
     }
 
@@ -151,14 +168,14 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
             for (int col = 0; col < 9; col++) {
                 guiGraphics.blit(SLOT_TEXTURE,
                         this.leftPos + TurretContainerMenu.PLAYER_INVENTORY_X + col * 18 - 1,
-                        this.topPos + TurretContainerMenu.PLAYER_INVENTORY_Y + row * 18 - 1,
+                        this.topPos + menu.inventoryY() + row * 18 - 1,
                         0, 0, 18, 18, 18, 18);
             }
         }
         for (int col = 0; col < 9; col++) {
             guiGraphics.blit(SLOT_TEXTURE,
                     this.leftPos + TurretContainerMenu.PLAYER_INVENTORY_X + col * 18 - 1,
-                    this.topPos + TurretContainerMenu.PLAYER_HOTBAR_Y - 1,
+                    this.topPos + menu.hotbarY() - 1,
                     0, 0, 18, 18, 18, 18);
         }
     }
@@ -177,8 +194,8 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
         drawLabelAboveBox(guiGraphics, this.editBoxSpinY, Component.translatable("gui.vsie.turret.default_yaw.label"));
         drawLabelAboveBox(guiGraphics, this.editBoxSpinX, Component.translatable("gui.vsie.turret.default_pitch.label"));
         if (menu.hasAmmoSlots()) {
-            guiGraphics.drawString(this.font, Component.translatable("gui.vsie.common.ammo"), 8, AMMO_PANEL_TOP, 0x404040, false);
-            guiGraphics.drawString(this.font, Component.translatable("container.inventory"), 8, INVENTORY_PANEL_TOP, 0x404040, false);
+            guiGraphics.drawString(this.font, Component.translatable(menu.isMining() ? "gui.vsie.common.mining_output" : "gui.vsie.common.ammo"), menu.isMining() ? 33 : 8, menu.isMining() ? 133 : AMMO_PANEL_TOP, 0x404040, false);
+            guiGraphics.drawString(this.font, Component.translatable("container.inventory"), menu.isMining() ? 33 : 8, menu.isMining() ? 206 : INVENTORY_PANEL_TOP, 0x404040, false);
         }
     }
 
@@ -187,12 +204,12 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
         super.init();
         BlockPos pos = menu.getBlockEntity().getBlockPos();
         AbstractTurretBlockEntity be = this.menu.getBlockEntity();
-        this.editBoxAimLimitMinX = createIntEditBox("AimLimitMinX", this.leftPos + controlOffsetX() + AIM_LEFT_BOX_X, this.topPos + AIM_INPUT_TOP_Y, AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMinX));
-        this.editBoxAimLimitMaxX = createIntEditBox("AimLimitMaxX", this.leftPos + controlOffsetX() + AIM_RIGHT_BOX_X, this.topPos + AIM_INPUT_TOP_Y, AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMaxX));
-        this.editBoxAimLimitMinY = createIntEditBox("AimLimitMinY", this.leftPos + controlOffsetX() + AIM_LEFT_BOX_X, this.topPos + AIM_INPUT_BOTTOM_Y, AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMinY));
-        this.editBoxAimLimitMaxY = createIntEditBox("AimLimitMaxY", this.leftPos + controlOffsetX() + AIM_RIGHT_BOX_X, this.topPos + AIM_INPUT_BOTTOM_Y, AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMaxY));
-        this.editBoxSpinY = createIntEditBox("SpinY", this.leftPos + controlOffsetX() + SPIN_Y_BOX_X, this.topPos + SPIN_INPUT_Y, SPIN_INPUT_WIDTH, String.valueOf(be.defaultspiny));
-        this.editBoxSpinX = createIntEditBox("SpinX", this.leftPos + controlOffsetX() + SPIN_X_BOX_X, this.topPos + SPIN_INPUT_Y, SPIN_INPUT_WIDTH, String.valueOf(be.defaultspinx));
+        this.editBoxAimLimitMinX = createIntEditBox("AimLimitMinX", this.leftPos + (menu.isMining() ? 27 : controlOffsetX() + AIM_LEFT_BOX_X), this.topPos + (menu.isMining() ? 33 : AIM_INPUT_TOP_Y), AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMinX));
+        this.editBoxAimLimitMaxX = createIntEditBox("AimLimitMaxX", this.leftPos + (menu.isMining() ? 97 : controlOffsetX() + AIM_RIGHT_BOX_X), this.topPos + (menu.isMining() ? 33 : AIM_INPUT_TOP_Y), AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMaxX));
+        this.editBoxAimLimitMinY = createIntEditBox("AimLimitMinY", this.leftPos + (menu.isMining() ? 27 : controlOffsetX() + AIM_LEFT_BOX_X), this.topPos + (menu.isMining() ? 58 : AIM_INPUT_BOTTOM_Y), AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMinY));
+        this.editBoxAimLimitMaxY = createIntEditBox("AimLimitMaxY", this.leftPos + (menu.isMining() ? 97 : controlOffsetX() + AIM_RIGHT_BOX_X), this.topPos + (menu.isMining() ? 58 : AIM_INPUT_BOTTOM_Y), AIM_INPUT_WIDTH, String.valueOf(be.getData().aimLimitMaxY));
+        this.editBoxSpinY = createIntEditBox("SpinY", this.leftPos + (menu.isMining() ? 167 : controlOffsetX() + SPIN_Y_BOX_X), this.topPos + (menu.isMining() ? 33 : SPIN_INPUT_Y), SPIN_INPUT_WIDTH, String.valueOf(be.defaultspiny));
+        this.editBoxSpinX = createIntEditBox("SpinX", this.leftPos + (menu.isMining() ? 167 : controlOffsetX() + SPIN_X_BOX_X), this.topPos + (menu.isMining() ? 58 : SPIN_INPUT_Y), SPIN_INPUT_WIDTH, String.valueOf(be.defaultspinx));
 
         boolean customHeavy = be instanceof CustomTurretBlockEntity customTurret
                 && customTurret.usesHeavyControlSemantics();
@@ -222,21 +239,20 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
             // Function: the shared custom menu exposes heavy channels without requiring a different Java BE parent.
             for (int channel = 1; channel <= 4; channel++) {
                 int selectedChannel = channel;
-                this.addRenderableWidget(Button.builder(Component.literal("C" + channel),
+                this.addRenderableWidget(Button.builder(Component.translatable("gui.vsie.weapon.channel_" + channel + ".label"),
                                 button -> ModNetworking.sendToServer(new TurretC2SPacket(pos, selectedChannel + 5)))
                         .bounds(this.leftPos + controlOffsetX() + 18 + (channel - 1) * 35,
-                                this.topPos + TARGET_BUTTON_Y, 30, 14)
+                                this.topPos + (menu.isMining() ? 92 : TARGET_BUTTON_Y), 30, 14)
                         .build());
             }
-            this.addRenderableWidget(Button.builder(
-                            Component.translatable(customTurret.isEnergyTurret()
-                                    ? "gui.vsie.custom_turret.auto_only"
-                                    : "gui.vsie.custom_turret.cycle_mode"),
+            // Mining has only manual channel control.
+            if (!menu.isMining()) this.addRenderableWidget(Button.builder(
+                            heavyModeLabel(customTurret.getData().fireType),
                             button -> {
-                                int next = customTurret.isEnergyTurret()
-                                        ? 1 : Math.floorMod(customTurret.getData().fireType + 1, 3);
+                                int next = Math.floorMod(customTurret.getData().fireType + 1, 3);
                                 ModNetworking.sendToServer(new TurretC2SPacket(pos, 100 + next));
                                 customTurret.getData().fireType = next;
+                                button.setMessage(heavyModeLabel(next));
                             })
                     .bounds(this.leftPos + controlOffsetX() + 18, this.topPos + 84, 122, 16)
                     .build());
@@ -253,11 +269,11 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
         }
         this.addRenderableWidget(Button.builder(Component.translatable("gui.vsie.common.save"),
                         button -> saveAndClose())
-                .bounds(this.leftPos + controlOffsetX() + SAVE_BUTTON_X, this.topPos + ACTION_BUTTON_Y, SAVE_BUTTON_WIDTH, ACTION_BUTTON_HEIGHT)
+                .bounds(this.leftPos + controlOffsetX() + SAVE_BUTTON_X, this.topPos + (menu.isMining() ? 109 : ACTION_BUTTON_Y), SAVE_BUTTON_WIDTH, ACTION_BUTTON_HEIGHT)
                 .build());
         this.addRenderableWidget(Button.builder(Component.translatable("gui.vsie.common.cancel"),
                         button -> this.minecraft.player.closeContainer())
-                .bounds(this.leftPos + controlOffsetX() + CANCEL_BUTTON_X, this.topPos + ACTION_BUTTON_Y, CANCEL_BUTTON_WIDTH, ACTION_BUTTON_HEIGHT)
+                .bounds(this.leftPos + controlOffsetX() + CANCEL_BUTTON_X, this.topPos + (menu.isMining() ? 109 : ACTION_BUTTON_Y), CANCEL_BUTTON_WIDTH, ACTION_BUTTON_HEIGHT)
                 .build());
     }
 
@@ -342,41 +358,46 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
                 Component.translatable("gui.vsie.turret.spinx.tooltip"))) {
             return;
         }
-        if (GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
+        if (!menu.isMining() && GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
                 this.leftPos + controlOffsetX() + TARGET_BUTTON_HOSTILE_X, this.topPos + TARGET_BUTTON_Y,
                 TARGET_BUTTON_HOSTILE_WIDTH, TARGET_BUTTON_HEIGHT, Component.translatable("gui.vsie.turret.hostile.tooltip"))) {
             return;
         }
-        if (GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
+        if (!menu.isMining() && GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
                 this.leftPos + controlOffsetX() + TARGET_BUTTON_PASSIVE_X, this.topPos + TARGET_BUTTON_Y,
                 TARGET_BUTTON_PASSIVE_WIDTH, TARGET_BUTTON_HEIGHT, Component.translatable("gui.vsie.turret.passive.tooltip"))) {
             return;
         }
-        if (GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
+        if (!menu.isMining() && GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
                 this.leftPos + controlOffsetX() + TARGET_BUTTON_PLAYER_X, this.topPos + TARGET_BUTTON_Y,
                 TARGET_BUTTON_PLAYER_WIDTH, TARGET_BUTTON_HEIGHT, Component.translatable("gui.vsie.turret.player.tooltip"))) {
             return;
         }
-        if (GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
+        if (!menu.isMining() && GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
                 this.leftPos + controlOffsetX() + TARGET_BUTTON_SHIP_X, this.topPos + TARGET_BUTTON_Y,
                 TARGET_BUTTON_SHIP_WIDTH, TARGET_BUTTON_HEIGHT, Component.translatable("gui.vsie.turret.ship.tooltip"))) {
             return;
         }
         if (GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
-                this.leftPos + controlOffsetX() + SAVE_BUTTON_X, this.topPos + ACTION_BUTTON_Y,
+                this.leftPos + controlOffsetX() + SAVE_BUTTON_X, this.topPos + (menu.isMining() ? 109 : ACTION_BUTTON_Y),
                 SAVE_BUTTON_WIDTH, ACTION_BUTTON_HEIGHT, Component.translatable("gui.vsie.turret.save.tooltip"))) {
             return;
         }
         if (GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
-                this.leftPos + controlOffsetX() + CANCEL_BUTTON_X, this.topPos + ACTION_BUTTON_Y,
+                this.leftPos + controlOffsetX() + CANCEL_BUTTON_X, this.topPos + (menu.isMining() ? 109 : ACTION_BUTTON_Y),
                 CANCEL_BUTTON_WIDTH, ACTION_BUTTON_HEIGHT, Component.translatable("gui.vsie.turret.cancel.tooltip"))) {
             return;
         }
         if (menu.hasAmmoSlots() && (this.hoveredSlot == null || !this.hoveredSlot.hasItem())) {
             GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
-                    this.leftPos + 4, this.topPos + AMMO_PANEL_TOP, this.imageWidth - 8, AMMO_PANEL_BOTTOM - AMMO_PANEL_TOP,
-                    Component.translatable("gui.vsie.turret.ammo_slots.tooltip"));
+                    this.leftPos + 4, this.topPos + (menu.isMining() ? 133 : AMMO_PANEL_TOP), this.imageWidth - 8, menu.isMining() ? 66 : AMMO_PANEL_BOTTOM - AMMO_PANEL_TOP,
+                    Component.translatable(menu.isMining() ? "gui.vsie.common.mining_tip" : "gui.vsie.turret.ammo_slots.tooltip"));
         }
+    }
+
+    // Display the active mode instead of a generic cycle prompt.
+    private static Component heavyModeLabel(int mode) {
+        return Component.translatable("gui.vsie.custom_turret.mode." + mode);
     }
 
     private Component breakBlocksButtonLabel() {
@@ -394,7 +415,7 @@ public class TurretScreen extends AbstractContainerScreen<TurretContainerMenu> {
             return;
         }
         int labelX = box.getX() + (box.getWidth() - this.font.width(label)) / 2 - this.leftPos;
-        int labelY = box.getY() - this.topPos - LABEL_GAP_Y;
+        int labelY = box.getY() - this.topPos - (menu.isMining() ? 12 : LABEL_GAP_Y);
         guiGraphics.drawString(this.font, label, labelX, labelY, 0x404040, false);
     }
 

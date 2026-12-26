@@ -1,0 +1,18 @@
+{
+  "name": "11 · Projectile Appearance",
+  "icon": "minecraft:arrow",
+  "category": "vsie:custom_system",
+  "sortnum": 11,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Binding a Projectile Model",
+      "text": "After choosing Projectile mode for a custom turret or weapon, use Projectile Model → Select Model in Device Properties.$(br2)Three sources: an OBJ package (the directory can be switched among turret, weapon, thruster, decoration, and components), a saved decoration-type custom model, or a standalone GeckoLib model placed in AeroIE_custom/decoration/geckolib.$(br2)Projectile effects are configured separately and can be used together with a model."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Direction and Parameters",
+      "text": "The model's forward is local −Z and it turns to follow the trajectory. Offset and XYZ rotation are adjustable, while overall size still comes from the device's projectile scale.$(br2)Binding a decoration snapshots its current geometry and bones: editing the source decoration afterwards does not affect the saved projectile, and no block entity is created per shot.$(br2)A GeckoLib projectile is static geometry and does not inherit the turret's firing animation.$(br2)Blueprints carry the projectile model, materials, and textures; old configurations and clients missing the assets fall back to the default body."
+    }
+  ]
+}

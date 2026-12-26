@@ -15,12 +15,15 @@ public final class ServerLibraryArchive {
     public record Snapshot(String hash, Path zip, int size) { }
     @FunctionalInterface private interface Source { InputStream open() throws IOException; }
     private ServerLibraryArchive() { }
-    public static Path cache() { return FMLPaths.GAMEDIR.get().resolve("AeroIE_server_cache").toAbsolutePath().normalize(); }
+    public static Path cache() { return FMLPaths.GAMEDIR.get().resolve("AeroIE/server_cache").toAbsolutePath().normalize(); }
     public static boolean safePath(String name) {
         if (name.isEmpty() || name.contains("\\") || name.contains(":") || name.startsWith("/") || name.indexOf(0) >= 0
                 || Arrays.stream(name.split("/", -1)).anyMatch(p -> p.isEmpty() || p.equals(".") || p.equals(".."))) return false;
         if (name.equals("pack.mcmeta")) return true;
-        if (!(name.matches("AeroIE_custom/(turret|weapon|thruster|decoration|components)/.+")
+        // Only the package cache format can contribute encrypted device definitions.
+        if (name.endsWith(".aeropart")) return name.matches("AeroIE_custom/(turret|weapon|thruster|decoration)/_libraries/"
+                + "aeroie_library_[a-f0-9]{32}/[a-f0-9]{64}-[a-f0-9]{64}\\.aeropart");
+        if (!(name.matches("AeroIE_custom/(turret|weapon|thruster|decoration|components|sounds)/.+")
                 || name.startsWith("AeroIE/fx/") || name.matches("assets/[a-z0-9_.-]+/.+"))) return false;
         String lower = name.toLowerCase(Locale.ROOT);
         return List.of(".obj", ".mtl", ".png", ".json", ".fx", ".mcmeta", ".vsh", ".fsh", ".glsl", ".ogg", ".wav").stream().anyMatch(lower::endsWith);
@@ -30,9 +33,18 @@ public final class ServerLibraryArchive {
         for (String type : CustomDeviceDefinition.DEVICE_TYPES) CustomDeviceStorage.ensureRootForDeviceType(type);
         // Refresh installs the manifest-validated AeroIE ZIPs before gathering their definitions and models.
         for (String error : CustomLibraryPackages.refresh()) com.mojang.logging.LogUtils.getLogger().warn("AeroIE server library: {}", error);
+        return capture(CustomDeviceStorage.root(), CustomFxResources.root(), cache().resolve("server"));
+    }
+
+    /** Snapshot the recorder's visible roots without importing or changing its live library. */
+    public static Snapshot captureForReplay(Path devices, Path fx) throws IOException {
+        return capture(devices, fx, cache().resolve("client/replay"));
+    }
+
+    private static Snapshot capture(Path devices, Path fx, Path folder) throws IOException {
         var sources = new TreeMap<String, Source>();
-        collect(CustomDeviceStorage.root(), "AeroIE_custom/", sources);
-        collect(CustomFxResources.root(), "AeroIE/fx/", sources);
+        collect(devices, "AeroIE_custom/", sources);
+        collect(fx, "AeroIE/fx/", sources);
         Path game = FMLPaths.GAMEDIR.get();
         collect(game.resolve("ldlib2/assets"), "assets/", sources);
         collect(game.resolve("AeroIE/assets"), "assets/", sources);
@@ -46,7 +58,7 @@ public final class ServerLibraryArchive {
             }
         }
         if (sources.size() > MAX_FILES - 1) throw new IOException("Too many custom library files");
-        Path folder = cache().resolve("server"); Files.createDirectories(folder);
+        Files.createDirectories(folder);
         Path temporary = Files.createTempFile(folder, "snapshot-", ".tmp");
         try {
             long total = 0;
@@ -80,6 +92,9 @@ public final class ServerLibraryArchive {
             for (Path path : files.filter(Files::isRegularFile).filter(p -> !Files.isSymbolicLink(p)).sorted().toList()) {
                 String key = prefix + root.relativize(path).toString().replace('\\', '/');
                 if (!safePath(key)) continue;
+                if (prefix.equals("AeroIE_custom/") && key.contains("/_libraries/")
+                        && (!key.endsWith(".aeropart") || root.equals(CustomLibraryPackages.directory())
+                        && !CustomLibraryPackages.isActiveDefinition(path))) continue;
                 if (Files.size(path) > MAX_FILE_BYTES) throw new IOException("Oversized custom file: " + key);
                 sources.putIfAbsent(key, () -> Files.newInputStream(path));
                 if (sources.size() > MAX_FILES - 1) throw new IOException("Too many custom library files");
@@ -101,9 +116,12 @@ public final class ServerLibraryArchive {
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
-    public static Path install(Path zipPath, String hash) throws IOException {
+    public static Path install(Path zipPath, String hash, Path serverFolder) throws IOException {
         if (!hash.matches("[a-f0-9]{64}") || Files.size(zipPath) > MAX_BYTES || !hash(zipPath).equals(hash)) throw new IOException("Custom library checksum mismatch");
-        Path root = cache().resolve("client").resolve(hash); Files.createDirectories(root);
+        // Extraction stays in this server's private folder even when another IP advertises identical content.
+        Path folder = serverFolder.toAbsolutePath().normalize();
+        if (!folder.startsWith(cache().resolve("client"))) throw new IOException("Invalid server cache folder");
+        Path root = folder.resolve(hash); Files.createDirectories(root);
         // Check the entire directory and expanded size before writing any server-supplied file.
         try (ZipFile zip = new ZipFile(zipPath.toFile())) {
             long total = 0; Set<String> names = new HashSet<>(), portableNames = new HashSet<>();

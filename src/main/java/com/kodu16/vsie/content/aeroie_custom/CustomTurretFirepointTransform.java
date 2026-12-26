@@ -54,6 +54,26 @@ public final class CustomTurretFirepointTransform {
         return new double[]{pitch,yaw};
     }
 
+    /** Barrel alignment, shell launch and muzzle FX use the same authored bone axis as rendering. */
+    public static Vector3f blockDirection(CustomDeviceDefinition definition, int index, String facing, float pitch, float yaw) {
+        var bone = definition.findBone("firepoint" + index);
+        Matrix4f transform = CustomDevicePointTransform.mountPose(definition, facing);
+        if (bone != null) {
+            transform.mul(parentTransform(definition, bone, pitch, yaw))
+                    .rotateZ((float)Math.toRadians(bone.rotation[2]))
+                    .rotateY((float)Math.toRadians(bone.rotation[1]))
+                    .rotateX((float)Math.toRadians(bone.rotation[0]));
+        } else {
+            var root = definition.findBone("root");
+            if (root != null) transform.rotateZ((float)Math.toRadians(root.rotation[2]))
+                    .rotateY((float)Math.toRadians(root.rotation[1])).rotateX((float)Math.toRadians(root.rotation[0]));
+            // Missing muzzle bones still use the aimed forward axis, rather than a permanently neutral fallback.
+            transform.rotateY(definition.isGeckoAsset()?yaw:(float)Math.PI+yaw)
+                    .rotateX(definition.isGeckoAsset()?pitch:-pitch);
+        }
+        return transform.transformDirection(new Vector3f(0,0,definition.isGeckoAsset()?-1:1)).normalize();
+    }
+
     private static Matrix4f parentTransform(CustomDeviceDefinition definition, CustomDeviceDefinition.Bone bone,
                                             float pitchRadians, float yawRadians) {
         Matrix4f transform = new Matrix4f();

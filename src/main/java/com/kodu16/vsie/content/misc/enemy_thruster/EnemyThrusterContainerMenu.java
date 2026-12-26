@@ -11,13 +11,19 @@ import net.minecraft.world.item.ItemStack;
 public class EnemyThrusterContainerMenu extends AbstractContainerMenu {
     private final BlockPos position;
     private final double maxTrailLength;
+    private final double retentionSeconds;
     public EnemyThrusterContainerMenu(int id, Inventory inventory, BlockPos pos, double length) {
+        this(id, inventory, pos, length, 6);
+    }
+    public EnemyThrusterContainerMenu(int id, Inventory inventory, BlockPos pos, double length, double retention) {
         super(ModMenuTypes.ENEMY_THRUSTER_MENU.get(), id);
         position = pos;
         maxTrailLength = length;
+        retentionSeconds = retention;
     }
     public BlockPos getBlockPosition() { return position; }
     public double getMaxTrailLength() { return maxTrailLength; }
+    public double getTrailRetentionSeconds() { return retentionSeconds; }
     @Override public boolean stillValid(Player player) {
         return player.level().getBlockEntity(position) instanceof EnemyThrusterBlockEntity
                 && player.position().distanceToSqr(ServerShipUtils.getBlockCenterWorld(

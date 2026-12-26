@@ -36,6 +36,8 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
     private static final int LINKED_PERIPHERAL_MISSING_TICKS_BEFORE_REMOVAL = 5;
     private static final String LINKED_PERIPHERAL_POSITION_FORMAT_TAG = "LinkedPeripheralPositionsRelative";
     private static final int SABLE_PLOT_COORDINATE_THRESHOLD = 1_000_000;
+    // Shared turret slot used by player seats, enemy cores and the portable Turrets tag.
+    public static final int TURRET_PERIPHERAL_TYPE = 3;
     private final List<Vec3> linkedThrusters = new ArrayList<>();
     public final List<Vec3> linkedWeapons = new ArrayList<>();
     public final List<Vec3> linkedShields = new ArrayList<>();
@@ -83,7 +85,7 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         writeSupportedVec3List(nbt, "Thrusters", linkedThrusters, 0);
         writeSupportedVec3List(nbt, "Weapons", linkedWeapons, 1);
         writeSupportedVec3List(nbt, "Shields", linkedShields, 2);
-        writeSupportedVec3List(nbt, "Turrets", linkedTurrets, 3);
+        writeSupportedVec3List(nbt, "Turrets", linkedTurrets, TURRET_PERIPHERAL_TYPE);
         writeSupportedVec3List(nbt, "Batteries", linkedBatteries, 4);
         writeSupportedVec3List(nbt, "Fueltanks", linkedFuelTanks, 5);
         writeSupportedVec3List(nbt, "Ammoboxes", linkedAmmoboxes, 6);
@@ -129,7 +131,7 @@ public abstract class AbstractControlSeatBlockEntity extends SmartBlockEntity {
         readSupportedVec3List(nbt, "Thrusters", linkedThrusters, 0, relativeFormat);
         readSupportedVec3List(nbt, "Weapons", linkedWeapons, 1, relativeFormat);
         readSupportedVec3List(nbt, "Shields", linkedShields, 2, relativeFormat);
-        readSupportedVec3List(nbt, "Turrets", linkedTurrets, 3, relativeFormat);
+        readSupportedVec3List(nbt, "Turrets", linkedTurrets, TURRET_PERIPHERAL_TYPE, relativeFormat);
         readSupportedVec3List(nbt, "Batteries", linkedBatteries, 4, relativeFormat);
         readSupportedVec3List(nbt, "Fueltanks", linkedFuelTanks, 5, relativeFormat);
         readSupportedVec3List(nbt, "Ammoboxes", linkedAmmoboxes, 6, relativeFormat);

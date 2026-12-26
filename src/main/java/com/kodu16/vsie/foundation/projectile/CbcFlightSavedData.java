@@ -40,16 +40,20 @@ public final class CbcFlightSavedData extends SavedData {
     @SubscribeEvent(priority=EventPriority.LOWEST) public static void joined(EntityJoinLevelEvent event) {
         Entity entity=event.getEntity();
         if (event.isCanceled() || !(entity instanceof CbcCachedEntity) || !(event.getLevel() instanceof ServerLevel level)) return;
+        // Saved shells must regain their synchronized enemy flag before entity tracking begins.
+        EnemyCbcIdentity.restore(entity);
         CbcFlightSavedData data=get(level);
         Entity existing=data.active.get(entity.getUUID());
         if (existing != null && existing != entity && !existing.isRemoved()) { event.setCanceled(true); return; }
         data.active.put(entity.getUUID(),entity); data.setDirty();
+        com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonTracerEffects.synchronize(entity, false, null);
     }
     @SubscribeEvent public static void left(EntityLeaveLevelEvent event) {
         Entity entity=event.getEntity();
         if (!(entity instanceof CbcCachedEntity) || !(event.getLevel() instanceof ServerLevel level)) return;
         CbcFlightSavedData data=get(level);
         if (data.active.remove(entity.getUUID(),entity)) data.setDirty();
+        com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonTracerEffects.synchronize(entity, true, null);
     }
     @SubscribeEvent public static void beforeTick(ServerTickEvent.Pre event) {
         for (ServerLevel level : event.getServer().getAllLevels()) {
@@ -73,6 +77,14 @@ public final class CbcFlightSavedData extends SavedData {
             if (event.getServer().getTickCount()%20 == 0 && !data.active.isEmpty()) {
                 data.active.values().removeIf(entity -> entity.isRemoved() || !entity.isAddedToLevel()); data.setDirty();
             }
+        }
+    }
+    @SubscribeEvent public static void synchronizeVisuals(ServerTickEvent.Post event) {
+        if ((event.getServer().getTickCount() & 1) != 0) return;
+        for (ServerLevel level : event.getServer().getAllLevels()) {
+            // The existing native-flight registry is bounded by active shells, not world entities or terrain chunks.
+            for (Entity entity : get(level).active.values())
+                com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonTracerEffects.synchronize(entity, entity.isRemoved(), null);
         }
     }
     @Override public CompoundTag save(CompoundTag tag,HolderLookup.Provider registries) {

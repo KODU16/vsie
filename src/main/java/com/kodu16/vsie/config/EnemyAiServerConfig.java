@@ -11,13 +11,17 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class EnemyAiServerConfig {
     public static final String FILE_NAME = "aeroie-enemy.toml";
     private static final ModConfigSpec.BooleanValue AVOIDANCE;
+    private static final ModConfigSpec.BooleanValue FLIGHT_SMOKE;
     public static final ModConfigSpec SPEC;
     private static volatile boolean avoidanceEnabled = true;
+    private static volatile boolean flightSmokeEnabled;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
         AVOIDANCE = builder.comment("Enable enemy AI obstacle scanning and steering. False preserves navigation, attacks and physical collisions.")
                 .define("avoidanceEnabled", true);
+        FLIGHT_SMOKE = builder.comment("Enable native CBC flight smoke for enemy cannon shells. Impact particles are independent.")
+                .define("enemyCannonFlightSmoke", false);
         SPEC = builder.build();
     }
 
@@ -32,8 +36,10 @@ public final class EnemyAiServerConfig {
     private static void refresh(ModConfigEvent event) {
         if (event.getConfig().getSpec() != SPEC) return;
         avoidanceEnabled = AVOIDANCE.get();
+        flightSmokeEnabled = FLIGHT_SMOKE.get();
         LogUtils.getLogger().info("[AeroIE EnemyAI] avoidanceEnabled={}", avoidanceEnabled);
     }
 
     public static boolean avoidanceEnabled() { return avoidanceEnabled; }
+    public static boolean flightSmokeEnabled() { return flightSmokeEnabled; }
 }

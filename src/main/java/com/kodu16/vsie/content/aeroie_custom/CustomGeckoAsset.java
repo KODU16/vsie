@@ -24,6 +24,10 @@ public final class CustomGeckoAsset {
         SourceAsset sourceTexture = sourceAsset(type, texture);
         definition.geckoModel = sourceModel.relative;
         definition.geckoTexture = sourceTexture.relative;
+        // Native geometry from a published package stays in the read-only runtime tree.
+        if (CustomDeviceStorage.isLibraryPath(Path.of(definition.geckoModel))
+                || CustomDeviceStorage.isLibraryPath(Path.of(definition.geckoTexture)))
+            throw new IOException("Published AeroIE parts are read-only");
         if (!definition.geckoModel.startsWith("geckolib/") || !definition.geckoTexture.startsWith("geckolib/")) {
             throw new IllegalArgumentException("Place native assets in AeroIE_custom/<type>/geckolib/");
         }
@@ -169,9 +173,10 @@ public final class CustomGeckoAsset {
         if (description == null || description.get("texture_width").getAsInt() < 1
                 || description.get("texture_height").getAsInt() < 1) throw new IllegalArgumentException("Invalid texture dimensions");
         JsonArray bones = geometry.getAsJsonArray("bones");
-        if (bones == null || bones.isEmpty() || bones.size() > CustomDeviceDefinition.MAX_BONES) {
+        if (bones == null || bones.isEmpty()) {
             throw new IllegalArgumentException("Invalid GeckoLib bone count");
         }
+        // Native detail groups use their own budget and remain intact during import.
         Set<String> names = new HashSet<>();
         for (var entry : bones) {
             JsonObject bone = entry.getAsJsonObject();
@@ -187,7 +192,6 @@ public final class CustomGeckoAsset {
         }
         // Built-in abstract models often omit root and use a single unsuffixed attachment point.
         if (functionalGroups && !names.contains("root")) {
-            if (bones.size() == CustomDeviceDefinition.MAX_BONES) throw new IllegalArgumentException("No room for root bone");
             for (var entry : bones) {
                 JsonObject bone = entry.getAsJsonObject();
                 if (!bone.has("parent")) bone.addProperty("parent", "root");

@@ -17,6 +17,30 @@ import rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile;
 /** Apply enemy launch-source filtering at CBC's real collision queries, rather than changing all world raycasts. */
 @Mixin(value = AbstractCannonProjectile.class, remap = false)
 public abstract class EnemyCbcProjectileLaunchMixin {
+    @Inject(method = {"tick", "clipAndDamage"}, at = @At("HEAD"), cancellable = true)
+    private void aeroie$stopInterceptedCallbacks(CallbackInfo ci) {
+        // CBC can call its sweep independently of the normal EntityTickEvent dispatch.
+        Entity entity=(Entity)(Object)this;
+        if (com.kodu16.vsie.content.shield.ShieldPreflight.stopBeforeSweep(entity,entity.getDeltaMovement()))
+            ci.cancel();
+    }
+
+    @Inject(method = "clipAndDamage", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;length()D", ordinal = 0), cancellable = true)
+    private void aeroie$checkActualSweep(CallbackInfo ci,
+            @com.llamalad7.mixinextras.sugar.Local(index = 11) net.minecraft.world.phys.Vec3 displacement) {
+        // CBC computes its final displacement inside this method, before either block or entity damage.
+        if (com.kodu16.vsie.content.shield.ShieldPreflight.stopBeforeSweep((Entity) (Object) this, displacement))
+            ci.cancel();
+    }
+
+    @Inject(method = "tick", at = @At(value = "INVOKE",
+            target = "Lrbasamoyai/createbigcannons/munitions/AbstractCannonProjectile;clipAndDamage()V",
+            shift = At.Shift.AFTER), cancellable = true)
+    private void aeroie$stopDiscardedFlight(CallbackInfo ci) {
+        // An intercepted shell must leave the flight tick before it can move or run further callbacks.
+        if (((Entity) (Object) this).isRemoved()) ci.cancel();
+    }
+
     @Inject(method = "tick", at = @At("TAIL"))
     private void aeroie$tickConfiguredLifetime(CallbackInfo ci) {
         // Only explicitly marked enemy big-cannon rounds receive this persistent flight deadline.

@@ -11,7 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.glfw.GLFW;
 
-/** Shared Metalworks skin; nine-slicing preserves the bevels at every editor window size. */
+/** Shared Metalworks skin; native-size corners and tiled edges preserve every texture pixel. */
 public final class CustomEditorTheme {
     private static final ResourceLocation FRAME = texture("frame");
     private static final ResourceLocation FIELD = texture("field");
@@ -64,6 +64,15 @@ public final class CustomEditorTheme {
         return visual;
     }
 
+    /** Persistent panel toggles stay physically depressed until their associated window closes. */
+    public static CustomEditorButtonVisual toggleButton(GuiGraphics graphics, int x, int y, int width, int height,
+                                                        boolean selected) {
+        if (!selected) return button(graphics, x, y, width, height, false);
+        CustomEditorButtonVisual visual = CustomEditorButtonVisual.resolve(true, true, true);
+        button(graphics, x, y, width, height, visual);
+        return visual;
+    }
+
     private static boolean pointerDown() {
         // Query the window: Minecraft's gameplay mouse-button latch is not updated inside screens.
         return GLFW.glfwGetMouseButton(Minecraft.getInstance().getWindow().getWindow(),
@@ -71,14 +80,22 @@ public final class CustomEditorTheme {
     }
 
     private static void button(GuiGraphics graphics, int x, int y, int width, int height, CustomEditorButtonVisual visual) {
-        // Preserve six/eight source pixels, but compress their screen edges to three pixels for more text padding.
+        // Button bevels retain their original pixel dimensions, just like window corners.
         texturedSurface(graphics, BUTTONS[visual.textureIndex], x, y, width, height,
-                64, 32, 6, 8, 2, 3, 3, visual.color, visual.color, 0xFF384763);
+                64, 32, 8, 8, visual.color, visual.color, 0xFF384763);
     }
 
     public static void buttonWithLabel(GuiGraphics graphics, Font font, Component label, int x, int y,
                                        int width, int height, boolean emphasis) {
         CustomEditorButtonVisual visual = button(graphics, x, y, width, height, emphasis);
+        buttonLabel(graphics, font, label, x, y, width, height, visual, 0xFFE4FAF7);
+    }
+
+    /** Category selection persists in blue independently of transient pointer presses. */
+    public static void categoryTab(GuiGraphics graphics, Font font, Component label, int x, int y,
+                                   int width, int height, boolean selected) {
+        var visual = selected ? CustomEditorButtonVisual.PRESSED : CustomEditorButtonVisual.IDLE;
+        button(graphics, x, y, width, height, visual);
         buttonLabel(graphics, font, label, x, y, width, height, visual, 0xFFE4FAF7);
     }
 
@@ -101,8 +118,8 @@ public final class CustomEditorTheme {
 
     public static void field(GuiGraphics graphics, int x, int y, int width, int height, boolean focused) {
         // The focused edge is the actual rounded texture silhouette, not a rectangular overlay.
-        texturedSurface(graphics, FIELD, x, y, width, height, 96, 32, 4, 4,
-                0xFF272A2F, focused ? 0xFF87CEFA : 0xFF565B61, 0xFFC0D5ED);
+        texturedSurface(graphics, FIELD, x, y, width, height, 96, 32, 8, 8,
+                focused ? 0xFF314351 : 0xFF272A2F, focused ? 0xFF314351 : 0xFF272A2F, 0xFFC0D5ED);
     }
 
     public static void renderFieldText(GuiGraphics graphics, EditBox field, int mouseX, int mouseY, float tick) {
@@ -120,30 +137,23 @@ public final class CustomEditorTheme {
     /** Submit batched text before immediate texture blits to retain painter ordering. */
     private static void nineSlice(GuiGraphics graphics, ResourceLocation texture, int x, int y,
                                   int width, int height, int textureHeight, int color) {
-        texturedSurface(graphics, texture, x, y, width, height, 64, textureHeight, 4, 4,
+        texturedSurface(graphics, texture, x, y, width, height, 64, textureHeight, 8, 8,
                 color, color, 0xFF384763);
     }
 
     private static void texturedSurface(GuiGraphics graphics, ResourceLocation texture, int x, int y,
                                          int width, int height, int textureWidth, int textureHeight,
                                          int sourceTop, int sourceBottom, int centerColor, int edgeColor, int sourceColor) {
-        texturedSurface(graphics, texture, x, y, width, height, textureWidth, textureHeight,
-                sourceTop, sourceBottom, 4, sourceTop, sourceBottom, centerColor, edgeColor, sourceColor);
-    }
-
-    private static void texturedSurface(GuiGraphics graphics, ResourceLocation texture, int x, int y,
-                                         int width, int height, int textureWidth, int textureHeight,
-                                         int sourceTop, int sourceBottom, int destinationSide, int destinationTop,
-                                         int destinationBottom, int centerColor, int edgeColor, int sourceColor) {
         if (width <= 0 || height <= 0) return;
         graphics.flush();
-        int border = Math.min(destinationSide, Math.min(width / 2, height / 2));
-        int top = Math.min(destinationTop, height / 2);
-        int bottom = Math.min(destinationBottom, height - top);
-        int[] dx = {x, x + border, x + width - border, x + width};
+        // Preserve source-sized borders; unusually small widgets crop instead of scaling their corners.
+        // Corner highlights extend beyond the four-pixel straight bevel; keep the full eight-pixel artwork out of tiles.
+        int left = Math.min(8, width), right = Math.min(8, width - left);
+        int top = Math.min(sourceTop, height), bottom = Math.min(sourceBottom, height - top);
+        int[] dx = {x, x + left, x + width - right, x + width};
         int[] dy = {y, y + top, y + height - bottom, y + height};
-        int[] u = {0, 4, textureWidth - 4, textureWidth};
-        int[] v = {0, sourceTop, textureHeight - sourceBottom, textureHeight};
+        int[] u = {0, left, textureWidth - right, textureWidth};
+        int[] v = {0, top, textureHeight - bottom, textureHeight};
         int lastTint = 0;
         try {
             for (int row = 0; row < 3; row++) {
@@ -155,14 +165,27 @@ public final class CustomEditorTheme {
                                 (tint & 255) / (float) (sourceColor & 255), 1.0F);
                         lastTint = tint;
                     }
-                    if (dx[col + 1] > dx[col] && dy[row + 1] > dy[row]) {
-                        graphics.blit(texture, dx[col], dy[row], dx[col + 1] - dx[col], dy[row + 1] - dy[row],
-                                (float) u[col], (float) v[row], u[col + 1] - u[col], v[row + 1] - v[row], textureWidth, textureHeight);
-                    }
+                    tileRegion(graphics, texture, dx[col], dy[row], dx[col + 1] - dx[col], dy[row + 1] - dy[row],
+                            u[col], v[row], u[col + 1] - u[col], v[row + 1] - v[row], textureWidth, textureHeight);
                 }
             }
         } finally {
             graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** Every blit maps one source texel to one GUI pixel; final tiles use cropped source rectangles. */
+    private static void tileRegion(GuiGraphics graphics, ResourceLocation texture, int x, int y,
+                                   int width, int height, int sourceX, int sourceY, int sourceWidth,
+                                   int sourceHeight, int textureWidth, int textureHeight) {
+        if (width <= 0 || height <= 0 || sourceWidth <= 0 || sourceHeight <= 0) return;
+        for (int offsetY = 0; offsetY < height; offsetY += sourceHeight) {
+            int tileHeight = Math.min(sourceHeight, height - offsetY);
+            for (int offsetX = 0; offsetX < width; offsetX += sourceWidth) {
+                int tileWidth = Math.min(sourceWidth, width - offsetX);
+                graphics.blit(texture, x + offsetX, y + offsetY, tileWidth, tileHeight,
+                        (float) sourceX, (float) sourceY, tileWidth, tileHeight, textureWidth, textureHeight);
+            }
         }
     }
 

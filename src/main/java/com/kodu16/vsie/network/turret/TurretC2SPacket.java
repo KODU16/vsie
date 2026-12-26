@@ -62,7 +62,8 @@ public class TurretC2SPacket implements CustomPacketPayload {
                 sender.sendSystemMessage(Component.translatable("message.vsie.network.invalid_turret", pos.toShortString()));
                 return;
             }
-            if (turret instanceof AbstractHeavyTurretBlockEntity) {
+            // The enemy controller owns configuration until the turret is unlinked.
+            if (turret.isEnemyControlled() || turret instanceof AbstractHeavyTurretBlockEntity) {
                 return;
             }
             if (turret instanceof CustomTurretBlockEntity customTurret && customTurret.usesHeavyControlSemantics()) {

@@ -8,6 +8,12 @@ import java.util.function.Predicate;
 /** Separates render-distance policy from the OpenGL backend for offline regression checks. */
 public final class AeroIEEffectRenderPolicy {
     private AeroIEEffectRenderPolicy() { }
+    private record Scope(State state, boolean clampDepth) { }
+    private static final ThreadLocal<Scope> ACTIVE = new ThreadLocal<>();
+    public static boolean active(State state) {
+        var scope = ACTIVE.get();
+        return scope != null && scope.state == state;
+    }
 
     public interface State {
         float fogStart();
@@ -20,20 +26,33 @@ public final class AeroIEEffectRenderPolicy {
     }
 
     public static void renderUnlimited(State state, Runnable draw) {
+        renderUnlimited(state, true, draw);
+    }
+
+    public static void renderUnlimited(State state, boolean clampDepth, Runnable draw) {
+        // A renderer inside Sable's unlimited batch must not query/reset the same OpenGL state again.
+        Scope previous = ACTIVE.get();
+        if (previous != null && previous.state == state && previous.clampDepth == clampDepth) { draw.run(); return; }
         float start = state.fogStart(), end = state.fogEnd();
         boolean clamp = state.depthClamp();
         int depthFunction = state.depthFunction();
+        ACTIVE.set(new Scope(state, clampDepth));
         try {
             // Finite uniforms avoid NaNs in custom shaders; neither bound depends on the chunk view distance.
             state.fog(1.0E30F, 2.0E30F);
-            state.depthClamp(true);
+            // Near-camera ship geometry must retain native near clipping while distant batches may clamp depth.
+            state.depthClamp(clampDepth);
             // Far-clamped fragments have depth 1, equal to untouched sky; LESS would discard them again.
             state.depthFunction(0x0203); // GL_LEQUAL, keeping terrain occlusion and the original projection intact.
             draw.run();
         } finally {
-            state.depthFunction(depthFunction);
-            state.depthClamp(clamp);
-            state.fog(start, end);
+            try {
+                state.depthFunction(depthFunction);
+                state.depthClamp(clamp);
+                state.fog(start, end);
+            } finally {
+                if (previous == null) ACTIVE.remove(); else ACTIVE.set(previous);
+            }
         }
     }
 

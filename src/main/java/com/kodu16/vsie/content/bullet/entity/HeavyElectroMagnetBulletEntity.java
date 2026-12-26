@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.bullet.entity;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.content.bullet.BulletData;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
@@ -18,7 +20,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
 public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
-    public static final double SPEED = 50.0D;
+    public static final double SPEED = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_SPEED;
     private static final float BLOCK_BREAK_TNT_CHANCE = 0.0F;
     private static final int PIERCING_DURATION_TICKS = 10;
     private static final double BLOCK_BREAK_RADIUS = 5.0D;
@@ -54,11 +56,11 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
 
     @Override
     protected double getBlockBreakRadius() {
-        return BLOCK_BREAK_RADIUS;
+        return BLOCK_BREAK_RADIUS*weaponStrength();
     }
 
     protected int getPiercingDurationTicks() {
-        return PIERCING_DURATION_TICKS;
+        return Math.max(1,(int)Math.round(PIERCING_DURATION_TICKS*weaponStrength()));
     }
 
     public void configureMaxLifeTimeTicks(int maxLifeTimeTicks) {
@@ -87,7 +89,7 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
     protected void onHitEntity(EntityHitResult result) {
         Entity target = result.getEntity();
         if (target != null) {
-            target.hurt(this.level().damageSources().onFire(), 15);
+            CombatDamage.bullet(this).hit(target,level().damageSources().onFire(),15);
         }
     }
 
@@ -96,15 +98,21 @@ public class HeavyElectroMagnetBulletEntity extends AbstractBulletEntity {
         // End tracking/Photon emission at the actual contact before invoking any destructive callbacks.
         this.setPos(result.getLocation());
         this.discard();
-        if (breaksBlocksEnabled() && this.level() instanceof ServerLevel serverLevel) {
-            PenetrationBlockDamage.destroy(serverLevel,result.getLocation(),getDeltaMovement(),
-                    getPiercingDurationTicks(),getBlockBreakRadius(),result.getBlockPos());
+        // Rail length and ship strength remain authoritative when no radius override is provided.
+        var profile = CombatDamage.bullet(this);
+        if (breaksBlocksEnabled() && profile.blocks() && level() instanceof ServerLevel serverLevel) {
+            if (profile.depth() > 0)
+                PenetrationBlockDamage.destroy(serverLevel,result.getLocation(),getDeltaMovement().scale(profile.depth()),
+                        getPiercingDurationTicks(),profile.size(getBlockBreakRadius()),result.getBlockPos());
+            else profile.area(serverLevel,result.getBlockPos(),0,p -> breakBlockAsMined(serverLevel,p));
         }
+        profile.blast(level(),this,result.getLocation(),0);
     }
 
     @Override
     protected int getMaxLifeTime() {
-        return configuredMaxLifeTimeTicks > 0 ? configuredMaxLifeTimeTicks : super.getMaxLifeTime();
+        // Legacy turret/NBT overrides cannot restore the previous fifteen-second flight window.
+        return configuredMaxLifeTimeTicks > 0 ? Math.min(configuredMaxLifeTimeTicks, super.getMaxLifeTime()) : super.getMaxLifeTime();
     }
 
     @Override

@@ -56,7 +56,7 @@ public class ThrusterFlameLayer extends GeoRenderLayer<AbstractThrusterBlockEnti
     // Share longitudinal fades, deterministic color jitter and buffering with the enemy square nozzle.
     public static void renderFlameMesh(PoseStack poseStack, MultiBufferSource bufferSource, float flameLength,
                                        float baseRadius, long seed, float time, int sides, boolean squareRed) {
-        VertexConsumer vc = bufferSource.getBuffer(FLAME_RENDER_TYPE);
+        VertexConsumer vc = bufferSource.getBuffer(squareRed ? translucentbeamrendertype.ENEMY_EXHAUST : FLAME_RENDER_TYPE);
         float[][] layers = new float[LENGTH_SEGMENTS + 1][];
 
         for (int i = 0; i <= LENGTH_SEGMENTS; i++) {

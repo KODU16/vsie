@@ -1,5 +1,5 @@
 {
-  "name": "02 · Prepare and Export Resources",
+  "name": "02 · Preparing Resources",
   "icon": "minecraft:stone",
   "category": "vsie:custom_system",
   "sortnum": 2,
@@ -7,22 +7,17 @@
     {
       "type": "patchouli:text",
       "title": "Where Files Go",
-      "text": "AeroIE_custom in the game directory is the working root. turret, weapon, thruster, and decoration hold the four device types; components holds shared parts. A definition stores resource references and does not by itself package every dependency. Use Resource Packaging when sharing."
+      "text": "AeroIE_custom in the game directory (next to mods) is the working root — not a world-save folder.$(br2)turret, weapon, thruster, and decoration hold the four device types; components holds shared parts. OBJ parts live one model per folder inside their type directory; GeckoLib assets go under that type's geckolib folder.$(br2)A definition stores resource references only and does not package its dependencies. For sharing, see chapter 15."
     },
     {
       "type": "patchouli:text",
       "title": "OBJ Model Packages",
-      "text": "An OBJ package uses a same-named folder and OBJ, MTL, PNG trio, such as turret/demo/demo.obj, demo.mtl, demo.png. Keep material references intact; copying the OBJ alone is insufficient. Bind the package in component properties, verify the texture, then adjust position and scale."
+      "text": "A usable OBJ package is a same-named trio — demo.obj (geometry), demo.mtl (materials), demo.png (texture) — inside a folder of the same name, such as turret/demo/demo.obj.$(br2)All three are required and the texture path inside the MTL must stay intact; copying the OBJ alone yields an untextured or entirely invisible model. Once bound, check texture and orientation before adjusting position and scale."
     },
     {
       "type": "patchouli:text",
-      "title": "Export World Geometry",
-      "text": "Choose Region OBJ Export Tool from the wheel. Right-click two corners in one dimension, then right-click again to open export settings. Shift-right-click clears the selection."
-    },
-    {
-      "type": "patchouli:text",
-      "title": "Export World Geometry",
-      "text": "Active Sable sublevels are not supported by this exporter; prepare static geometry in the ordinary world, export to the desired directory, and select the package in the editor."
+      "title": "Exporting World Geometry",
+      "text": "Switch the wheel to Region OBJ Export Tool. Right-click two corners in the same dimension to set the selection, then right-click once more to open the export screen, choose a folder, and export. Shift-right-click clears the selection.$(br2)The tool cannot export structures on active Sable sublevels: prepare static geometry in the ordinary world, export it, then select that package in the editor.$(br2)What is exported is the block geometry itself, with the world's +Z forward converted to the part's −Z baseline."
     }
   ]
 }

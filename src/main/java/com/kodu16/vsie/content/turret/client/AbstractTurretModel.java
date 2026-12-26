@@ -87,7 +87,9 @@ public class AbstractTurretModel extends DefaultedBlockGeoModel<AbstractTurretBl
     }
 
     private float getX(AbstractTurretBlockEntity animatable) {
+        // Use the saved pose before GeckoLib receives its first ticket.
         Float x = animatable.getAnimData(AbstractTurretBlockEntity.XROT);
+        if (x == null) return animatable.xRot0;
         if(x != null) {
             return x;
         }
@@ -95,7 +97,9 @@ public class AbstractTurretModel extends DefaultedBlockGeoModel<AbstractTurretBl
     }
 
     private float getY(AbstractTurretBlockEntity animatable) {
+        // Use the saved pose before GeckoLib receives its first ticket.
         Float y = animatable.getAnimData(AbstractTurretBlockEntity.YROT);
+        if (y == null) return animatable.yRot0;
         if(y != null) {
             return y;
         }

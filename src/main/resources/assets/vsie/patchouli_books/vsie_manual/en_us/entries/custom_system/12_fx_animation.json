@@ -1,0 +1,28 @@
+{
+  "name": "12 · Animation and Effects",
+  "icon": "minecraft:blaze_powder",
+  "category": "vsie:custom_system",
+  "sortnum": 12,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Binding a Firing Animation",
+      "text": "Only turrets and weapons support a firing animation. Put the exported .animation.json (or .animations.json) in the matching resource folder, click Select Firing Animation in Device Properties, choose the file, then choose the animation name inside it — one file may hold several animations, so both must match.$(br2)Bone names in the animation must match the current skeleton. Author with keyframes where possible; Molang-frame support is not complete.$(br2)Confirm static geometry first, then chase animation problems."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Photon Point Effects",
+      "text": "Firepoints, nozzles, and trail points can each bind a Photon effect, with its own scale and XYZ rotation; projectiles have a separate effect setting.$(br2)Put .fx files in AeroIE/fx. If the picker is empty the editor says that folder has no .fx files — add them and reopen the panel.$(br2)Model, animation, and effects are three independent resources; any one can be configured alone. Start with one point at default scale to confirm visibility and direction, then tune each point."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Resource Dependencies",
+      "text": "Textures and materials referenced by an effect are dependencies too: packaging collects them automatically, but copying files by hand must include them, not just the .fx."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Custom audio",
+      "text": "Place Ogg Vorbis files in AeroIE_custom/sounds/. Subfolders are supported. Select Firing sound or Working sound in the device info panel, then bind an OGG. Clear the selection to mute it.$(br2)Turrets and weapons play once per actual muzzle discharge. Thrusters loop while working and stop when idle. Audio follows moving ships and uses the Blocks volume control.$(br2)Mono files are recommended; each file is limited to 8 MiB. Resource ZIPs and blueprints include referenced OGGs and isolate imported files by asset hash."
+    }
+  ]
+}

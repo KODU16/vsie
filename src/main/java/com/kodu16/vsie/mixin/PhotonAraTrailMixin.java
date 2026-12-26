@@ -76,6 +76,28 @@ public abstract class PhotonAraTrailMixin {
             // emissionStep already places new points. Moving an old sample prevents distance from accumulating.
         }
         updatePointsLifecycle(PhotonTrailMath.FIXED_STEP_SECONDS);
+        aeroie$limitHeavyTripleWake();
+    }
+
+    /** This authored heavy-turret FX retains two seconds but never spans over 800 world blocks. */
+    @Unique private void aeroie$limitHeavyTripleWake() {
+        if (!(emitter instanceof AraTrailEmitter trail)
+                || !trail.getName().startsWith("xir_heavy_triple_wake_800_2s_")) return;
+        double length = 0;
+        for (int i = points.size()-1; i > 0; i--) {
+            var head = points.get(i);
+            var tail = points.get(i-1);
+            double segment = head.position.distance(tail.position);
+            if (length + segment > 800) {
+                float fraction = segment > 1E-8 ? (float)((800-length)/segment) : 0;
+                // Clip the oldest retained endpoint, preserving a continuous final segment.
+                var oldPosition = new Vector3f(tail.position);
+                tail.position.set(head.position).lerp(oldPosition,fraction);
+                if (i > 1) points.removeRange(0,i-1);
+                return;
+            }
+            length += segment;
+        }
     }
 
     @ModifyArg(method = "updatePhysics", at = @At(value = "INVOKE",

@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.bullet.entity;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.foundation.projectile.CompactImpactShape;
@@ -17,7 +19,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 public class InfraKnifeBulletEntity extends AbstractBulletEntity {
-    public static final double SPEED = 30.0D;
+    public static final double SPEED = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.INFRA_SPEED;
     private static final ResourceLocation HIT_FX = ResourceLocation.fromNamespaceAndPath("vsie", "cenix_plasma_bullet_hit");
     private static final int RENDER_COLOR = 0xC0B33333;
     private static final float RENDER_LENGTH = 9F;
@@ -29,8 +31,12 @@ public class InfraKnifeBulletEntity extends AbstractBulletEntity {
 
     @Override
     public double getSpeed() {
-        // Function: infra-knife bullets fly twice as fast as the base particle bullet.
+        // Convert the 1500 blocks/second setting through the shared tick-based flight policy.
         return SPEED;
+    }
+
+    @Override protected int getMaxLifeTime() {
+        return com.kodu16.vsie.foundation.projectile.ProjectileBallistics.INFRA_LIFETIME;
     }
 
     @Override
@@ -71,7 +77,15 @@ public class InfraKnifeBulletEntity extends AbstractBulletEntity {
             var effect = new FxPositionS2CPacket(HIT_FX, point.x, point.y, point.z,
                     new Quaternionf(), new Vector3f(0.5F), false, true);
             for (var player : serverLevel.players()) PacketDistributor.sendToPlayer(player, effect);
-            destroyCompactArea(serverLevel, result.getBlockPos());
+            // Preserve the native 19-cell cut unless a radius is explicitly set.
+            var profile = CombatDamage.bullet(this);
+            if (profile.blocks()) {
+                if (profile.radius() < 0) destroyCompactArea(serverLevel,result.getBlockPos());
+                else profile.area(serverLevel,result.getBlockPos(),0,p -> {
+                    if (loadedImpactNeighborhood(serverLevel,p)) breakBlockAsMined(serverLevel,p);
+                });
+            }
+            profile.blast(serverLevel,this,result.getLocation(),0);
         }
         discard();
     }

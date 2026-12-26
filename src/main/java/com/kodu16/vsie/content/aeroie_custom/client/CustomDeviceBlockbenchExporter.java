@@ -30,7 +30,8 @@ final class CustomDeviceBlockbenchExporter {
         if (definition.isGeckoAsset()) {
             // Revalidate edited files before linking their hierarchy into a project tree.
             CustomGeckoAsset.importModel(definition.deviceType, definition.id, definition.geckoModel, definition.geckoTexture);
-            geometry = CustomGeckoAsset.readGeometry(CustomDeviceStorage.resolveResource(definition.deviceType, definition.geckoModel), !"decoration".equals(definition.deviceType)).deepCopy();
+            // Export the same portable pivot overrides used by the editor and placed native model.
+            geometry = CustomNativePivotGeometry.geometry(CustomDeviceStorage.resolveResource(definition.deviceType, definition.geckoModel), definition).deepCopy();
             texture = readImage(CustomDeviceStorage.resolveResource(definition.deviceType, definition.geckoTexture));
         } else {
             Baked baked = bakeObj(definition); geometry = baked.geometry; texture = baked.texture;
@@ -200,9 +201,6 @@ final class CustomDeviceBlockbenchExporter {
                 if (pixelBudget > 16L * 1024 * 1024) throw new IOException("BBMODEL texture budget exceeded; export smaller parts");
             }
         }
-        // The importer may synthesize root for decoration rigs; leave its required bone slot available.
-        if (definition.findBone("root") == null && definition.bones.size() >= CustomDeviceDefinition.MAX_BONES)
-            throw new IOException("Leave one free bone slot for the GeckoLib root bone");
         patches.sort(Comparator.comparingInt((Patch p) -> p.pixels.getHeight()).reversed());
         List<Placement> placed = null; int size = 16;
         while (size <= 8192 && placed == null) { placed = place(patches, size); if (placed == null) size *= 2; }

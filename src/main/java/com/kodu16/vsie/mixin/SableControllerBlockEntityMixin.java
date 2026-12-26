@@ -23,14 +23,18 @@ public abstract class SableControllerBlockEntityMixin {
     private void vsie$drawDistantBlockEntity(BlockEntity entity, PoseStack matrices, float partialTick,
                                             double x, double y, double z, Operation<Void> original) {
         var ship = ServerShipUtils.getSubLevelAtBlockPos(entity.getLevel(), entity.getBlockPos());
-        if (!ControllerSubLevelPolicy.hasController(ship)) {
+        // Direct calls inside the fog-free range can share the native world batch.
+        if (com.kodu16.vsie.foundation.client.ControllerSubLevelRenderPolicy.batching(ship)
+                || !ControllerSubLevelPolicy.hasController(ship) || vsie$nearDevice(ship,entity)) {
             original.call(entity, matrices, partialTick, x, y, z);
             return;
         }
         // Drain earlier terrain/entities before changing fog; restore state only after this mesh is drawn.
         renderBuffers.bufferSource().endBatch();
         renderBuffers.crumblingBufferSource().endBatch();
-        AeroIEEffectRenderPolicy.renderUnlimited(AeroIEPhotonRenderState.INSTANCE, () -> {
+        boolean clampDepth = com.kodu16.vsie.foundation.client.ControllerSubLevelRenderPolicy.depthClampSafe(
+                ship, net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().getPosition());
+        AeroIEEffectRenderPolicy.renderUnlimited(AeroIEPhotonRenderState.INSTANCE, clampDepth, () -> {
             try {
                 original.call(entity, matrices, partialTick, x, y, z);
             } finally {
@@ -38,5 +42,15 @@ public abstract class SableControllerBlockEntityMixin {
                 renderBuffers.crumblingBufferSource().endBatch();
             }
         });
+    }
+    @org.spongepowered.asm.mixin.Unique
+    private static boolean vsie$nearDevice(dev.ryanhcode.sable.sublevel.SubLevel ship, BlockEntity entity) {
+        if (!(ship instanceof dev.ryanhcode.sable.sublevel.ClientSubLevel client)) return false;
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        double limit = Math.min(com.mojang.blaze3d.systems.RenderSystem.getShaderFogStart(),
+                mc.gameRenderer.getDepthFar()) - 16;
+        if (!(limit > 0)) return false;
+        var point = client.renderPose().transformPosition(net.minecraft.world.phys.Vec3.atCenterOf(entity.getBlockPos()));
+        return point.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition()) < limit*limit;
     }
 }

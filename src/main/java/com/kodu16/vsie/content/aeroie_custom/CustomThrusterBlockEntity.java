@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
+import com.kodu16.vsie.utility.NbtUtf8;
+
 import com.kodu16.vsie.content.thruster.AbstractThrusterBlockEntity;
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.network.fx.FxPositionS2CPacket;
@@ -148,6 +150,11 @@ public final class CustomThrusterBlockEntity extends AbstractThrusterBlockEntity
     @Override
     public void tick() {
         super.tick();
+        // Client owns one continuous sound instance, rather than emitting a new sound each tick.
+        if (level != null && level.isClientSide) {
+            if (!definition.workSound.isBlank()) com.kodu16.vsie.integration.blueprint.BlueprintAssetsClient.ensure(getBlockPos(), definition);
+            com.kodu16.vsie.content.aeroie_custom.client.CustomDeviceAudio.updateThruster(this);
+        }
         if (level == null || level.isClientSide || getFuelThrottle() <= 0) {
             return;
         }
@@ -235,7 +242,7 @@ public final class CustomThrusterBlockEntity extends AbstractThrusterBlockEntity
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
-        tag.putString(DEFINITION_TAG, definitionJson);
+        NbtUtf8.put(tag, DEFINITION_TAG, definitionJson);
     }
 
     @Override
@@ -243,7 +250,7 @@ public final class CustomThrusterBlockEntity extends AbstractThrusterBlockEntity
         super.read(tag, registries, clientPacket);
         if (tag.contains(DEFINITION_TAG)) {
             try {
-                setDefinitionJson(tag.getString(DEFINITION_TAG));
+                setDefinitionJson(NbtUtf8.get(tag, DEFINITION_TAG));
             } catch (IllegalArgumentException ignored) {
                 // Invalid migrated data leaves the safe fallback custom thruster definition loaded.
             }

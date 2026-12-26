@@ -25,6 +25,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import com.kodu16.vsie.registries.ModNetworking;
 
 import javax.annotation.Nullable;
@@ -76,6 +77,7 @@ public class ServerShipHandler {
     }
 
     public void clearManualControlInput() {
+        angularResponse.reset();
         smoothedControlTorque.set(0.0D, 0.0D, 0.0D);
         smoothedTranslationInput.set(0.0D, 0.0D, 0.0D);
         smoothedThrottle = 0.0D;
@@ -89,6 +91,9 @@ public class ServerShipHandler {
     private volatile Vec3 worldYDirection;
     private volatile Vec3 worldZDirection;
     private final Vector3d smoothedControlTorque = new Vector3d();
+    // One physics-owned world-space history covers player manual/rate handoffs only.
+    private final com.kodu16.vsie.content.controlseat.SeatAngularResponse angularResponse =
+            new com.kodu16.vsie.content.controlseat.SeatAngularResponse();
     // Function: smooth unlocked WASD translation so force does not step sharply when keys change.
     private final Vector3d smoothedTranslationInput = new Vector3d();
     private double smoothedThrottle = 0.0D;
@@ -103,7 +108,8 @@ public class ServerShipHandler {
             return;
         }
 
-        Vec3 ForwardDirection = transformSeatAxis(subLevel, data.getDirectionForward());
+        // The control axis points at the seat back; HUD heading and pitch follow the pilot-facing front.
+        Vec3 ForwardDirection = transformSeatAxis(subLevel, data.getDirectionForward()).scale(-1.0D);
         Vec3 UpDirection = transformSeatAxis(subLevel, data.getDirectionUp());
         Vec3 RightDirection = transformSeatAxis(subLevel, data.getDirectionRight());
         Level level = data.level;
@@ -187,7 +193,7 @@ public class ServerShipHandler {
                 data.enemy,
                 data.ally
         );
-        data.enemyshipsData = ScanNearByShips.scanenemyships(null, pos, level, data.enemy, data.ally);
+        data.enemyshipsData = ScanNearByShips.enemyPositions(data.shipsData, data.enemy, data.ally);
         if (data.enemyshipsData.isEmpty()) {
             data.lockedenemyindex = 0;
             data.lockedenemyslug = "";
@@ -198,8 +204,7 @@ public class ServerShipHandler {
         data.lockedenemyindex = Math.floorMod(data.lockedenemyindex, data.enemyshipsData.size());
         data.lockedenemyslug = ScanNearByShips.lockedEnemySlug(data.shipsData, data.lockedenemyindex);
         data.lockedEnemySubLevel = ScanNearByShips.scanEnemySubLevelByIndex(
-                null,
-                pos,
+                data.shipsData,
                 level,
                 data.enemy,
                 data.ally,
@@ -271,15 +276,22 @@ public class ServerShipHandler {
             resetControlInput();
             return;
         }
+        Vector3d gravity = data.isantigravityon ? DimensionPhysicsData.getGravity(
+                subLevel.getLevel(), subLevel.logicalPose().position(), new Vector3d()) : null;
+        // Anti-gravity and linear assist must agree on what constitutes real motion, not integrator phase.
+        Vector3d controlVelocity = gravity == null ? velocity : new Vector3d(
+                AntiGravityController.controlVelocity(velocity.x, gravity.x, timeStep),
+                AntiGravityController.controlVelocity(velocity.y, gravity.y, timeStep),
+                AntiGravityController.controlVelocity(velocity.z, gravity.z, timeStep));
         double linearDampingAlpha = authorityDampingAlpha(
                 totalForceThrust * FLIGHT_ASSIST_LINEAR_THRUST_FRACTION,
                 mass,
-                velocity.length(),
+                controlVelocity.length(),
                 LINEAR_REFERENCE_SPEED,
                 FLIGHT_ASSIST_LINEAR_RESPONSE,
                 timeStep
         );
-        Vector3d invforce = velocity.negate(new Vector3d()).mul(mass * linearDampingAlpha);
+        Vector3d invforce = controlVelocity.negate(new Vector3d()).mul(mass * linearDampingAlpha);
 
         double angularTorqueAuthority = angularTorqueAuthority(totalTorqueThrust, mass, averageInertia);
         boolean rateSteering = controlling && data.isviewlocked && !data.isWarpPreparing && !data.hasPendingWarpTeleport;
@@ -325,21 +337,6 @@ public class ServerShipHandler {
         if (data.isforceassiston) {
             finalforce.add(invforce);
             nonAntiGravityLinearImpulse.add(invforce);
-        }
-        if (data.isantigravityon) {
-            Vector3d gravity = DimensionPhysicsData.getGravity(
-                    subLevel.getLevel(),
-                    subLevel.logicalPose().position(),
-                    new Vector3d()
-            );
-            AntiGravityController.Impulse antiGravityImpulse = AntiGravityController.calculateImpulse(
-                    gravity.x, gravity.y, gravity.z,
-                    velocity.x, velocity.y, velocity.z,
-                    finalforce.x, finalforce.y, finalforce.z,
-                    rawMass, timeStep, !hasManualLinearInput
-            );
-            // Function: match Sable's exact gravity impulse and hold its axis only while the pilot is not translating.
-            finalforce.add(antiGravityImpulse.x(), antiGravityImpulse.y(), antiGravityImpulse.z());
         }
         if (hasWorldControlAxes) {
             Vec3 autoLevelImpulse = AutoLevelUtils.calculateWorldAngularImpulse(
@@ -433,6 +430,8 @@ public class ServerShipHandler {
             double pilotImpulseLimit = angularTorqueAuthority * timeStep;
             if (rateSteering && Invarianttorque.length() > pilotImpulseLimit)
                 Invarianttorque = Invarianttorque.scale(pilotImpulseLimit / Invarianttorque.length());
+            Invarianttorque = shapePilotImpulse(subLevel, momentOfInertia, Invarianttorque, omega,
+                    angularTorqueAuthority, rawAverageInertia, timeStep, rateSteering, warpRotationLocked);
             // Function: physics keeps the original seat-forward throttle sign.
             double forcescale = -smoothedThrottle * totalForceThrust * CONTROL_FORCE_SCALE * timeStep;
             Vec3 Invariantforce = new Vec3(worldXDirection.x * forcescale, worldXDirection.y * forcescale, worldXDirection.z * forcescale);
@@ -457,6 +456,16 @@ public class ServerShipHandler {
             // Function: when the pilot leaves, keep assist damping active and only clear stale manual input.
             clearManualControlInput();
         }
+        if (gravity != null) {
+            // Resolve hover last, using every pending linear impulse, so released controls cannot reintroduce lift.
+            AntiGravityController.Impulse antiGravityImpulse = AntiGravityController.calculateImpulse(
+                    gravity.x, gravity.y, gravity.z,
+                    velocity.x, velocity.y, velocity.z,
+                    finalforce.x, finalforce.y, finalforce.z,
+                    rawMass, timeStep, !hasManualLinearInput
+            );
+            finalforce.add(antiGravityImpulse.x(), antiGravityImpulse.y(), antiGravityImpulse.z());
+        }
         data.setFinaltorque(finaltorque);
         data.setFinalforce(finalforce);
         data.setThrusterVisualForce(thrusterVisualForce);
@@ -466,6 +475,63 @@ public class ServerShipHandler {
     }
 
 
+
+    /** Shape only player torque; autonomous alignment and assist impulses bypass this path. */
+    private Vec3 shapePilotImpulse(ServerSubLevel ship, Matrix3dc inertia, Vec3 impulse,
+                                   Vector3d omega, double authority, double average, double dt,
+                                   boolean rate, boolean automatic) {
+        if (automatic || authority <= AXIS_EPSILON) {
+            angularResponse.reset();
+            return impulse;
+        }
+        if (!data.istorqueassiston && data.getTorque().lengthSqr() <= AXIS_EPSILON) {
+            angularResponse.reset();
+            return Vec3.ZERO;
+        }
+        int mode = (rate ? 1 : 0) | (data.istorqueassiston ? 2 : 0) | (AutoLevelUtils.isEffective(data) ? 4 : 0);
+        Vector3d requested = angularAcceleration(ship, inertia, Vec.toVector3d(impulse), dt);
+        Vector3d shaped = angularResponse.shape(requested, omega, authority / average, dt, mode);
+        if (AutoLevelUtils.isEffective(data)) {
+            // Discard remembered pitch/roll when the automatic leveler owns those axes.
+            Vector3d up = Vec.toVector3d(worldYDirection).normalize();
+            shaped.set(up.mul(shaped.dot(up)));
+        }
+        Vector3d delta = shaped.mul(dt);
+        if (rate && !data.istorqueassiston) {
+            // Slew history may soften reversal, but cannot push inertial manual control past its rate caps.
+            Vec3 seatDelta = calculateSeatLocalAngularVelocity(delta);
+            Vec3 seatOmega = calculateSeatLocalAngularVelocity(omega);
+            var settings = data.steeringSettings;
+            delta.set(Vec.toVector3d(calculateWorldTorque(new Vector3d(
+                    boundedManualStep(seatDelta.x, seatOmega.x, settings.rollDegrees()),
+                    boundedManualStep(seatDelta.y, seatOmega.y, settings.yawDegrees()),
+                    boundedManualStep(seatDelta.z, seatOmega.z, settings.pitchDegrees())),
+                    worldXDirection, worldYDirection, worldZDirection)));
+        }
+        Vec3 result = calculateWorldAngularImpulseForWorldDeltaOmega(
+                ship, inertia, delta, average, average);
+        double limit = authority * dt;
+        if (result.length() > limit) result = result.scale(limit / result.length());
+        angularResponse.recordApplied(angularAcceleration(ship, inertia, Vec.toVector3d(result), dt));
+        return result;
+    }
+
+    // Existing overspeed is not automatically braked when inertial manual assist is off.
+    private static double boundedManualStep(double step, double omega, float degrees) {
+        double limit = Math.toRadians(degrees);
+        return step >= 0 ? Math.min(step, Math.max(0, limit - omega))
+                : -Math.min(-step, Math.max(0, limit + omega));
+    }
+
+    /** Convert the actual world angular impulse to acceleration using the current full inertia tensor. */
+    private static Vector3d angularAcceleration(ServerSubLevel ship, Matrix3dc inertia,
+                                                 Vector3dc impulse, double dt) {
+        Vector3d local = new Vector3d(impulse);
+        ship.logicalPose().orientation().transformInverse(local);
+        new org.joml.Matrix3d(inertia).invert().transform(local);
+        ship.logicalPose().orientation().transform(local);
+        return local.div(dt);
+    }
 
     private static double smoothingAlpha(double response, double timeStep) {
         return Mth.clamp(1.0D - Math.exp(-response * timeStep), 0.0D, 1.0D);

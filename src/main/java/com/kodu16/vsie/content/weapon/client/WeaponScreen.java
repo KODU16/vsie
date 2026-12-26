@@ -51,7 +51,7 @@ public class WeaponScreen extends AbstractContainerScreen<WeaponContainerMenu> {
         super(menu, inv, title);
         // Function: ammo screens are wider while channel controls stay centered in the original weapon panel.
         this.imageWidth = menu.hasAmmoSlots() ? AMMO_SCREEN_WIDTH : 176;
-        this.imageHeight = menu.hasAmmoSlots() ? AMMO_SCREEN_HEIGHT : 166;
+        this.imageHeight = menu.isMining() ? 290 : menu.hasAmmoSlots() ? AMMO_SCREEN_HEIGHT : 166;
         this.inventoryLabelY = 1000;
     }
 
@@ -65,7 +65,15 @@ public class WeaponScreen extends AbstractContainerScreen<WeaponContainerMenu> {
 
     @Override
     protected void renderBg(GuiGraphics guiGraphics, float partialTicks, int mouseX, int mouseY) {
-        if (menu.hasAmmoSlots()) {
+        if (menu.isMining()) {
+            // Draw separators in the gaps between controls, labels and the three output rows.
+            int x = leftPos, y = topPos;
+            guiGraphics.fill(x,y,x+imageWidth,y+imageHeight,0xff373737);
+            guiGraphics.fill(x+1,y+1,x+imageWidth-2,y+imageHeight-2,0xffffffff);
+            guiGraphics.fill(x+3,y+3,x+imageWidth-3,y+imageHeight-3,0xffc6c6c6);
+            for (int line : new int[]{117,191})
+                guiGraphics.fill(x+9,y+line,x+imageWidth-9,y+line+1,0xff828282);
+        } else if (menu.hasAmmoSlots()) {
             // Function: ammo weapons use a taller baked background so all item slots share one visual frame.
             guiGraphics.blit(AMMO_TEXTURE, this.leftPos, this.topPos, 0, 0,
                     this.imageWidth, this.imageHeight, this.imageWidth, this.imageHeight);
@@ -104,9 +112,9 @@ public class WeaponScreen extends AbstractContainerScreen<WeaponContainerMenu> {
     private void drawAmmoSlots(GuiGraphics guiGraphics) {
         // Function: non-energy weapons display exactly one 9-slot ammo row.
         int slotStartX = this.leftPos + WeaponContainerMenu.INTERNAL_SLOT_X - 1;
-        int slotStartY = this.topPos + WeaponContainerMenu.INTERNAL_SLOT_Y - 1;
-        for (int col = 0; col < WeaponContainerMenu.INTERNAL_SLOT_COUNT; col++) {
-            guiGraphics.blit(SLOT_TEXTURE, slotStartX + col * 18, slotStartY, 0, 0, 18, 18, 18, 18);
+        int slotStartY = this.topPos + menu.outputY() - 1;
+        for (int col = 0; col < menu.internalCount(); col++) {
+            guiGraphics.blit(SLOT_TEXTURE, slotStartX + col % 9 * 18, slotStartY + col / 9 * 18, 0, 0, 18, 18, 18, 18);
         }
     }
 
@@ -115,14 +123,14 @@ public class WeaponScreen extends AbstractContainerScreen<WeaponContainerMenu> {
             for (int col = 0; col < 9; col++) {
                 guiGraphics.blit(SLOT_TEXTURE,
                         this.leftPos + WeaponContainerMenu.PLAYER_INVENTORY_X + col * 18 - 1,
-                        this.topPos + WeaponContainerMenu.PLAYER_INVENTORY_Y + row * 18 - 1,
+                        this.topPos + menu.inventoryY() + row * 18 - 1,
                         0, 0, 18, 18, 18, 18);
             }
         }
         for (int col = 0; col < 9; col++) {
             guiGraphics.blit(SLOT_TEXTURE,
                     this.leftPos + WeaponContainerMenu.PLAYER_INVENTORY_X + col * 18 - 1,
-                    this.topPos + WeaponContainerMenu.PLAYER_HOTBAR_Y - 1,
+                    this.topPos + menu.hotbarY() - 1,
                     0, 0, 18, 18, 18, 18);
         }
     }
@@ -135,8 +143,8 @@ public class WeaponScreen extends AbstractContainerScreen<WeaponContainerMenu> {
                     BREAK_BLOCKS_LABEL_X, BREAK_BLOCKS_LABEL_Y, 0x404040, false);
         }
         if (menu.hasAmmoSlots()) {
-            guiGraphics.drawString(this.font, Component.translatable("gui.vsie.common.ammo"), 8, 110, 0x404040, false);
-            guiGraphics.drawString(this.font, Component.translatable("container.inventory"), 8, 146, 0x404040, false);
+            guiGraphics.drawString(this.font, Component.translatable(menu.isMining() ? "gui.vsie.common.mining_output" : "gui.vsie.common.ammo"), menu.isMining() ? 33 : 8, menu.isMining() ? 122 : 110, 0x404040, false);
+            guiGraphics.drawString(this.font, Component.translatable("container.inventory"), menu.isMining() ? 33 : 8, menu.isMining() ? 195 : 146, 0x404040, false);
         }
         if (menu.getBlockEntity() instanceof RedstoneRelayBlockEntity relay) {
             guiGraphics.drawString(this.font, Component.translatable("gui.vsie.weapon.display_name.label"), 8, 86, 0x404040, false);
@@ -261,8 +269,8 @@ public class WeaponScreen extends AbstractContainerScreen<WeaponContainerMenu> {
 
         if (menu.hasAmmoSlots() && (this.hoveredSlot == null || !this.hoveredSlot.hasItem())
                 && GuiTooltipHelper.renderTooltipIfHovered(guiGraphics, this.font, mouseX, mouseY,
-                this.leftPos + 4, this.topPos + AMMO_PANEL_TOP, this.imageWidth - 8, AMMO_PANEL_BOTTOM - AMMO_PANEL_TOP,
-                Component.translatable("gui.vsie.weapon.ammo_slots.tooltip"))) {
+                this.leftPos + 4, this.topPos + (menu.isMining() ? 122 : AMMO_PANEL_TOP), this.imageWidth - 8, menu.isMining() ? 66 : AMMO_PANEL_BOTTOM - AMMO_PANEL_TOP,
+                Component.translatable(menu.isMining() ? "gui.vsie.common.mining_tip" : "gui.vsie.weapon.ammo_slots.tooltip"))) {
             return;
         }
 

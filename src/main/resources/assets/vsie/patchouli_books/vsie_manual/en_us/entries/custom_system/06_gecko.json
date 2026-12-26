@@ -1,5 +1,5 @@
 {
-  "name": "06 · Import Native GeckoLib",
+  "name": "06 · Importing GeckoLib Models",
   "icon": "minecraft:structure_block",
   "category": "vsie:custom_system",
   "sortnum": 6,
@@ -7,26 +7,22 @@
     {
       "type": "patchouli:text",
       "title": "Prepare and Import",
-      "text": "Put the .geo.json and matching PNG in the type-specific geckolib directory, for example AeroIE_custom/turret/geckolib. Open Import GeckoLib and choose type, model, texture, and ID, then import. Check bone names and parenting before exporting from Blockbench. A .bbmodel project is not a .geo.json model."
+      "text": "Put the .geo.json and its matching PNG in the type's geckolib folder, for example AeroIE_custom/turret/geckolib. Click Import GeckoLib in the editor, choose type, model, texture, and ID, then import.$(br2)A .bbmodel is a project file, not a .geo.json. Check bone names and parenting before exporting from Blockbench."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Asset Limits",
+      "text": "The .geo.json may not exceed 2 MiB; the PNG may not exceed 16 MiB and its pixel dimensions must equal the model's texture_width / texture_height (neither above 8192).$(br2)Paths allow only lowercase letters, digits, and _ . / -, and must sit inside that type's geckolib folder."
     },
     {
       "type": "patchouli:text",
       "title": "Required Bones",
-      "text": "Turrets require root → turret → cannon, with consecutively numbered firepoint bones beneath cannon. Weapons require root and optional firepoint bones; no firepoint means origin emission. Thrusters require at least one flamepoint under root; trailpoints are optional. Decorations validate bone names, parenting, and cycles."
+      "text": "Turret: root → turret → cannon, with firepoint1… under cannon in consecutive order.$(br2)Weapon: root only, firepoints optional; with none, it fires from the origin.$(br2)Thruster: at least one flamepoint1 under root, trailpoints optional.$(br2)Decoration: only bone names, parenting, and cycles are checked.$(br2)A failed import states that type's requirement — fix the model and import again."
     },
     {
       "type": "patchouli:text",
-      "title": "Required Bones",
-      "text": "Read the type requirements when import fails."
-    },
-    {
-      "type": "patchouli:text",
-      "title": "What Remains Editable",
-      "text": "Native assets retain their authored geometry and skeleton and use GeckoLib rendering. Configure gameplay parameters in Device Properties after import. Change native geometry and hierarchy in the modeling software, then re-import. Do not mix native and OBJ hierarchy requirements. Verify the static model before adding firing animation."
-    },
-    {
-      "type": "patchouli:text",
-      "text": "Blockbench round trip: install the GeckoLib plugin, edit the bbmodel, and export matching .geo.json, .png and .animation.json (or .animations.json) files into one folder. Turret/weapon imports detect the companion animation and let you select a fire clip and bind FX to all detected firepoints. Individual points remain editable afterward.$(br2)Decorations require no functional bone groups. Heavy turrets expose their HUD name in device properties."
+      "title": "After Import",
+      "text": "Native assets keep the geometry and skeleton from your modeling tool and render through GeckoLib. Set gameplay values in Device Properties afterwards; to change geometry or hierarchy, edit in the modeling tool and re-import.$(br2)Do not mix the native and OBJ rules — they disagree about long_cannon and other bones.$(br2)Blockbench round trip: install the GeckoLib plugin, edit the bbmodel, and export matching .geo.json, .png, and .animation.json (or .animations.json) files into one folder. Turret and weapon imports pick up the animation automatically, let you choose a fire clip, and bind effects to every detected firepoint; individual points stay editable."
     }
   ]
 }

@@ -1,5 +1,6 @@
 package com.kodu16.vsie.integration.blueprint;
 
+import com.kodu16.vsie.content.aeroie_custom.CustomDeviceDefinition;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -18,21 +19,22 @@ public record BlueprintAssetBundle(String definition, Map<String, byte[]> files)
         if (value.isBlank() || value.startsWith("/") || value.contains("\\") || value.contains(":")
                 || value.contains("\u0000") || Arrays.stream(value.split("/", -1)).anyMatch(p -> p.isEmpty() || p.equals(".") || p.equals("..")))
             throw new IllegalArgumentException("Unsafe blueprint asset path");
-        if (!(value.startsWith("device/") || value.startsWith("fx/")))
+        if (!(value.startsWith("device/") || value.startsWith("fx/") || value.startsWith("sound/")))
             throw new IllegalArgumentException("Unknown blueprint asset root");
         String lower = value.toLowerCase(Locale.ROOT);
         if (!(lower.endsWith(".obj") || lower.endsWith(".mtl") || lower.endsWith(".png")
-                || lower.endsWith(".json") || lower.endsWith(".fx")))
+                || lower.endsWith(".json") || lower.endsWith(".fx") || (value.startsWith("sound/") && lower.endsWith(".ogg"))))
             throw new IllegalArgumentException("Unsupported blueprint asset file");
         return value;
     }
 
     public byte[] encode() throws IOException {
-        if (files.size() > 256 || definition.length() > 262144) throw new IOException("Blueprint package limit");
+        // Share the definition transport budget with item and crafting snapshots.
+        byte[] json = definition.getBytes(StandardCharsets.UTF_8);
+        if (files.size() > 256 || json.length > CustomDeviceDefinition.MAX_JSON_LENGTH) throw new IOException("Blueprint package limit");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(bytes))) {
             out.writeInt(1);
-            byte[] json = definition.getBytes(StandardCharsets.UTF_8);
             out.writeInt(json.length); out.write(json); out.writeInt(files.size());
             long raw = json.length;
             for (var entry : files.entrySet()) {
@@ -50,7 +52,7 @@ public record BlueprintAssetBundle(String definition, Map<String, byte[]> files)
         try (DataInputStream in = new DataInputStream(new GZIPInputStream(new ByteArrayInputStream(bundle)))) {
             if (in.readInt() != 1) throw new IOException("Unknown blueprint asset version");
             int length = in.readInt();
-            if (length < 0 || length > 1048576) throw new IOException("Definition limit");
+            if (length < 0 || length > CustomDeviceDefinition.MAX_JSON_LENGTH) throw new IOException("Definition limit");
             byte[] json = in.readNBytes(length);
             if (json.length != length) throw new EOFException();
             int count = in.readInt();

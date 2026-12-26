@@ -9,8 +9,8 @@ public final class EnemyCannonTrailPolicy {
     private EnemyCannonTrailPolicy() { }
 
     public static float lifetimeSeconds(double blocksPerTick) {
-        // Keep one to four ticks of history, retaining a visible segment even for very fast shells.
-        if (!Double.isFinite(blocksPerTick) || blocksPerTick <= 0) return 0.05F;
-        return (float) Math.clamp(TARGET_LENGTH / (blocksPerTick * 20), 0.05, 0.20);
+        // AraTrail needs multiple simulation samples before old points expire, including at 800+ blocks/second.
+        if (!Double.isFinite(blocksPerTick) || blocksPerTick <= 0) return 0.15F;
+        return (float) Math.clamp(TARGET_LENGTH / (blocksPerTick * 20), 0.15, 0.20);
     }
 }

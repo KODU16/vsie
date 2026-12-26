@@ -2,6 +2,21 @@
   "ships": {
     "ebl_xir_n_deepspace:xir n.nbt": {
       "model": "N"
+    },
+    "ebl_xir_f_deepspace:xir f.nbt": {
+      "model": "F"
+    },
+    "ebl_xir_m_deepspace:xir m.nbt": {
+      "model": "M"
+    },
+    "ebl_xir_t_deepspace:xir t.nbt": {
+      "model": "T"
+    },
+    "ebl_xir_p_deepspace:xir p.nbt": {
+      "model": "P"
+    },
+    "ebl_xir_h_deepspace:xir h.nbt": {
+      "model": "H"
     }
   }
 }

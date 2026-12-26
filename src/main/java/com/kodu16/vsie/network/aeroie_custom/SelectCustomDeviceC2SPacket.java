@@ -1,6 +1,7 @@
 package com.kodu16.vsie.network.aeroie_custom;
 
 import com.kodu16.vsie.content.aeroie_custom.CustomDeviceDefinition;
+import com.kodu16.vsie.content.aeroie_custom.CustomDeviceStorage;
 import com.kodu16.vsie.content.aeroie_custom.CustomDevicePlacerItem;
 import com.kodu16.vsie.vsie;
 import com.kodu16.vsie.content.aeroie_custom.CustomTerminalPermissions;
@@ -47,7 +48,17 @@ public record SelectCustomDeviceC2SPacket(InteractionHand hand, String definitio
                 return;
             }
             try {
-                CustomDevicePlacerItem.setDefinitionJson(stack, packet.definitionJson);
+                var definition = CustomDeviceDefinition.fromJson(packet.definitionJson);
+                if (definition.isLibraryPart()) {
+                    // A package selection uses the server's verified data, never client edits.
+                    definition = CustomDeviceStorage.findLibraryDefinition(definition.deviceType, definition.componentId,
+                            definition.libraryNamespace);
+                    if (definition == null) return;
+                } else {
+                    if (definition.usesLibraryAssets()) return;
+                    definition.clearLibraryOrigin();
+                }
+                CustomDevicePlacerItem.setDefinitionJson(stack, definition.toJson());
             } catch (IllegalArgumentException ignored) {
                 // Crafted packets cannot write malformed or over-sized definitions to an item.
             }

@@ -13,6 +13,17 @@ import rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile;
 @Mixin(value=AbstractCannonProjectile.class, remap=false)
 public abstract class CbcCachedProjectileMixin implements CbcCachedEntity {
     @Shadow protected Vec3 nextVelocity;
+    @Shadow protected abstract double getDefaultGravity();
+    @Shadow protected abstract rbasamoyai.createbigcannons.munitions.config.components.BallisticPropertiesComponent getBallisticProperties();
+
+    @Override public com.kodu16.vsie.content.misc.enemy_autocannon.EnemyAutocannonAim.Ballistics aeroie$enemyBallistics() {
+        var properties = getBallisticProperties();
+        var dimension = rbasamoyai.createbigcannons.munitions.config.DimensionMunitionPropertiesHandler
+                .getProperties(((Entity) (Object) this).level());
+        // Reading immutable CBC coefficients avoids speculative force/fluid/chunk queries while aiming.
+        return new com.kodu16.vsie.content.misc.enemy_autocannon.EnemyAutocannonAim.Ballistics(
+                getDefaultGravity(), properties.drag() * dimension.dragMultiplier(), properties.isQuadraticDrag());
+    }
     @Override public void aeroie$prepareCachedFlight() {
         Entity self=(Entity)(Object)this;
         if (!(self.level() instanceof ServerLevel level)) return;

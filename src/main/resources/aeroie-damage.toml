@@ -1,0 +1,162 @@
+# AeroIE 伤害配置。关闭并重新打开世界或重启服务端生效。武器在前，炮塔在后。
+# directDamage = 直击伤害（生命值，2 点为一颗心）。0 关闭直击，-1 使用原值。
+# explosionDamage = 爆心伤害（保留距离和遮挡衰减），-1 使用原版公式，0 关闭爆炸伤害。
+# aoeRadius = 实体爆炸半径（格，原版爆炸威力的两倍）。0 关闭爆炸，-1 沿用原值。
+# blockRadius = 方块破坏半径（格），0 仅命中格，-1 保留原形状/轨道长度计算。激光按方形，穿透按截面。
+# breakBlocks = false 禁止方块破坏，true 仍遵守设备自身开关。penetrationScale = 穿透距离倍率。
+# 自定义设备按定义 id 覆盖。可复制同类段落改名。未填项继承对应通用段。采矿仅支持破坏范围和开关。
+# 次生爆炸单独设置 secondaryChance（0~1）、secondaryPower（原版 TNT 威力）、secondaryDamage（爆心伤害）。
+
+# 红外刀加速器
+[weapons.infra_knife_accelerator]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 0
+blockRadius = -1
+breakBlocks = true
+
+# 基础导弹发射器
+[weapons.basic_missile_launcher]
+directDamage = 0
+explosionDamage = -1
+aoeRadius = 32
+blockRadius = 5
+breakBlocks = true
+
+# 垂直发射槽
+[weapons.verticle_launching_slot]
+directDamage = 0
+explosionDamage = -1
+aoeRadius = 32
+blockRadius = 5
+breakBlocks = true
+
+# 等离子炮
+[weapons.cenix_plasma_cannon]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 6
+blockRadius = 10
+breakBlocks = true
+
+# 电磁轨道炮
+[weapons.electro_magnet_rail_cannon]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 0
+blockRadius = -1
+breakBlocks = true
+penetrationScale = 1.0
+
+# 电弧发射器
+[weapons.arc_emitter]
+directDamage = 0
+explosionDamage = -1
+aoeRadius = 6
+blockRadius = 7
+breakBlocks = true
+
+# 自定义弹射武器
+[weapons.custom_projectile]
+directDamage = -1
+explosionDamage = -1
+aoeRadius = -1
+blockRadius = 0
+breakBlocks = true
+penetrationScale = 1.0
+
+# 自定义能量武器
+[weapons.custom_energy]
+directDamage = 0
+explosionDamage = -1
+aoeRadius = 0
+blockRadius = 0
+breakBlocks = true
+
+# 采矿武器
+[weapons.mining_weapon]
+blockRadius = 0
+breakBlocks = true
+
+# 自定义武器单独覆盖示例
+# [weapons.devices."electromagnetic_weapon"]
+# directDamage = 30
+
+# 小型激光炮塔
+[turrets.small_laser_turret]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 6
+blockRadius = 0
+breakBlocks = true
+
+# 中型激光炮塔
+[turrets.medium_laser_turret]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 6
+blockRadius = 1
+breakBlocks = true
+
+# 重型激光炮塔
+[turrets.heavy_laser_turret]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 6
+blockRadius = 1
+breakBlocks = true
+
+# 粒子炮塔
+[turrets.particle_turret]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 6
+blockRadius = 3
+breakBlocks = true
+secondaryChance = 0.1
+secondaryPower = 4.0
+secondaryDamage = -1
+
+# 重型电磁炮塔
+[turrets.heavy_electromagnet_turret]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 0
+blockRadius = 5
+breakBlocks = true
+penetrationScale = 1.0
+
+# 近防炮
+[turrets.basic_ciws]
+directDamage = 10
+explosionDamage = -1
+aoeRadius = 0
+blockRadius = 0
+breakBlocks = true
+
+# 自定义弹射炮塔
+[turrets.custom_projectile]
+directDamage = -1
+explosionDamage = -1
+aoeRadius = -1
+blockRadius = 0
+breakBlocks = true
+penetrationScale = 1.0
+
+# 自定义能量炮塔
+[turrets.custom_energy]
+directDamage = 15
+explosionDamage = -1
+aoeRadius = 0
+blockRadius = 0
+breakBlocks = true
+
+# 采矿炮塔
+[turrets.mining_turret]
+blockRadius = 0
+breakBlocks = true
+
+# 自定义炮塔单独覆盖示例
+# [turrets.devices."eas_medium_laser_cannon"]
+# directDamage = 20
+# blockRadius = 1

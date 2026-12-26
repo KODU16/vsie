@@ -33,6 +33,8 @@ public final class EnemyProjectileLaunchGuard {
     public static void attach(Entity projectile, SubLevel ship, BlockPos weapon, Vec3 fired, Vec3 inherited) {
         var data = projectile.getPersistentData();
         data.putUUID(SOURCE_SHIP, ship.getUniqueId());
+        // Set native metadata before addFreshEntity can send the spawn/tracking bundle.
+        com.kodu16.vsie.foundation.projectile.EnemyCbcIdentity.restore(projectile);
         data.putLong(SOURCE_WEAPON, weapon.asLong());
         data.remove(FIRST_CLIP);
         data.remove(FIRST_HIT);

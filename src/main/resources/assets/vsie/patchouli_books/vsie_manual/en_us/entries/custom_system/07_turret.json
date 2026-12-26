@@ -1,18 +1,23 @@
 {
-  "name": "07 · Configure a Turret",
+  "name": "07 · Configuring a Turret",
   "icon": "vsie:custom_turret_placer",
   "category": "vsie:custom_system",
   "sortnum": 7,
   "pages": [
     {
       "type": "patchouli:text",
-      "title": "Movement and Firing",
-      "text": "Set turret type, firing cooldown, rotation speed, and firepoint interval in Device Properties. Cooldown and interval use ticks: normally 20 ticks is one second. Verify a single muzzle first, then add more. turret handles yaw and cannon handles pitch; align their pivots with the modeled mechanism."
+      "title": "Rotation and Firing",
+      "text": "In Device Properties set the turret type (turret / heavy turret / CIWS), fire cooldown, rotation speed, and firepoint interval.$(br2)Cooldown and interval are in ticks; 20 ticks is about one second. Ranges: cooldown 1–72000 ticks, rotation 0.01–180 degrees per tick.$(br2)The turret group handles yaw and the cannon group handles pitch; put each pivot on the actual mechanical axis. A heavy turret must have a HUD short name."
     },
     {
       "type": "patchouli:text",
-      "title": "Choose a Weapon Mode",
-      "text": "Energy mode exposes energy use, beam color, and radius. Non-energy mode exposes ammo item ID, speed, damage, explosion radius, lifetime, and projectile scale. Speed is in blocks/second. Ammo IDs need a namespace, such as minecraft:arrow. Start with modest values before increasing damage, fire rate, or blast size."
+      "title": "Two Firing Modes",
+      "text": "Energy: no ammunition, fires a beam. Set energy per tick (FE/t, 0–1000000), beam color, and beam radius (0.001–64).$(br2)Projectile: consumes ammunition and fires an entity. Set the ammo item ID (namespace required, such as minecraft:arrow), speed (blocks/second, 0.01–20000), direct damage (0–1000000), explosion radius (0–128 blocks), lifetime (1–72000 ticks), and projectile scale (0.01–64).$(br2)Get one muzzle hitting a target before tuning damage, rate of fire, or blast size."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Multiple Muzzles",
+      "text": "For volleys, add firepoint1, firepoint2, and so on, place each at a muzzle, then use the firepoint interval to stagger them.$(br2)A misaligned firepoint throws the shot off. Confirm every point's direction before configuring projectile appearance and muzzle effects."
     }
   ]
 }

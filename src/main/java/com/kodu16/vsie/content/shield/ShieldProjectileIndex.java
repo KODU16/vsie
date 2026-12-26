@@ -31,12 +31,13 @@ public final class ShieldProjectileIndex {
                 index.entries.add(new Entry(entity));
         }
         for (Entry entry : index.entries) {
-            if (entry.entity.isRemoved()) continue;
+            // Recheck the shared exemption before spending shield capacity or removing a cached entity.
+            if (!ShieldInterception.isCandidate(entry.entity)) continue;
             // Share candidates, not velocities: another tick callback/mod may have steered the projectile meanwhile.
             var motion=ShieldInterception.worldMotion(entry.entity);
-            var hit=ShieldInterception.findRecentHit(entry.entity,motion,center,centerMovement,radius);
-            if (hit==null) hit=ShieldInterception.findHit(motion.position(),motion.velocity(),center,centerMovement,radius);
-            if (hit != null && consume.test(hit)) entry.entity.discard();
+            // Only forecast future motion. A completed path may already have dealt damage.
+            var hit=ShieldInterception.findHit(motion.position(),motion.velocity(),center,centerMovement,radius);
+            if (hit != null && consume.test(hit)) ShieldPreflight.terminate(entry.entity);
         }
     }
     @SubscribeEvent public static void unload(LevelEvent.Unload event) { LEVELS.remove(event.getLevel()); }

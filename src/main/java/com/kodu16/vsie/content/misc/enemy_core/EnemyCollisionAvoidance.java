@@ -16,7 +16,7 @@ public final class EnemyCollisionAvoidance {
 
     public static @org.jetbrains.annotations.Nullable Obstacle firstThreat(
             Vector3dc position, Vector3dc velocity, Vector3dc halfSize, List<Obstacle> obstacles) {
-        if (!com.kodu16.vsie.config.EnemyAiServerConfig.avoidanceEnabled()) return null;
+        if (obstacles.isEmpty()) return null;
         // Diagnostic probe reuses the exact collision predicate and never changes the selected velocity.
         Vector3d min = new Vector3d(), max = new Vector3d(), relative = new Vector3d();
         for (var obstacle : obstacles)
@@ -27,8 +27,8 @@ public final class EnemyCollisionAvoidance {
     public static Vector3d steer(Vector3dc position, Vector3dc desired, Vector3dc halfSize,
                                  List<Obstacle> obstacles, double maxSpeed) {
         Vector3d requested = capped(new Vector3d(desired), maxSpeed);
-        // Bypass all swept tests and direction probes while retaining the normal flight speed limit.
-        if (!com.kodu16.vsie.config.EnemyAiServerConfig.avoidanceEnabled()) return requested;
+        // The server supplies no obstacles when avoidance is disabled; geometry stays loader-independent.
+        if (obstacles.isEmpty()) return requested;
         if (safe(position, requested, halfSize, obstacles)) return requested;
         Vector3d best = null;
         double bestScore = -Double.MAX_VALUE;
@@ -45,7 +45,7 @@ public final class EnemyCollisionAvoidance {
     }
 
     public static boolean safe(Vector3dc position, Vector3dc velocity, Vector3dc halfSize, List<Obstacle> obstacles) {
-        if (!com.kodu16.vsie.config.EnemyAiServerConfig.avoidanceEnabled()) return true;
+        if (obstacles.isEmpty()) return true;
         // Reuse scratch vectors across thousands of terrain boxes and all direction probes.
         Vector3d min = new Vector3d(), max = new Vector3d(), relative = new Vector3d();
         for (var obstacle : obstacles) {

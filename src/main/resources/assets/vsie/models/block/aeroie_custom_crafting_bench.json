@@ -1,5 +1,5 @@
 {
-  "parent": "minecraft:block",
+  "parent": "minecraft:block/block",
   "format_version": "26.3",
   "credit": "Made with Blockbench",
   "texture_size": [

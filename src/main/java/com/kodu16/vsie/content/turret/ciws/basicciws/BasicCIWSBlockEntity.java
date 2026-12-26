@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.turret.ciws.basicciws;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.turret.ciws.AbstractCIWSBlockEntity;
 import com.kodu16.vsie.content.turret.ciws.basicciws.client.BasicCiwsSoundManager;
 import com.kodu16.vsie.network.fx.FxPositionS2CPacket;
@@ -10,7 +12,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
+import java.util.UUID;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -40,9 +42,9 @@ public class BasicCIWSBlockEntity extends AbstractCIWSBlockEntity {
     private Vec3 queuedFirepoint;
     private Vec3 queuedFireDirection;
     private boolean firingEffectsLatched;
-    private Entity activeInterceptProjectile;
+    private UUID activeInterceptProjectile;
     private int activeInterceptFireTicks;
-    private int activeInterceptRequiredFireTicks = 1;
+
 
     public BasicCIWSBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
         super(typeIn, pos, state);
@@ -53,6 +55,7 @@ public class BasicCIWSBlockEntity extends AbstractCIWSBlockEntity {
         Level level = this.getLevel();
         if (level != null && level.isClientSide()) {
             BasicCiwsSoundManager.updateCiws(this);
+            return;
         }
         firedThisTick = false;
         queuedFirepoint = null;
@@ -130,26 +133,31 @@ public class BasicCIWSBlockEntity extends AbstractCIWSBlockEntity {
         }
 
         if (alignment >= HIT_ALIGNMENT_THRESHOLD) {
-            targetentity.hurt(level.damageSources().magic(), ENTITY_DAMAGE);
+            // Projectile interception still uses its own tracking timer.
+            var profile = CombatDamage.of("turrets.basic_ciws");
+            profile.hit(targetentity,level.damageSources().magic(),ENTITY_DAMAGE);
+            profile.blast(level,null,targetentity.position(),0);
         }
 
     }
 
     @Override
     public void shootship() {
-
+        // A core-authorized shot can engage the visible armor of a hostile ship.
+        if (isEnemyControlled() && getLevel() != null && !queueCurrentBarrelFiringEffects())
+            impactArmor(getLevel(),getLastShipShotHitBlockPos(),CombatDamage.of("turrets.basic_ciws"),0,0);
     }
 
     @Override
     public void interceptprojectile() {
         Level level = this.getLevel();
-        Entity projectile = getTargetProjectile();
+        var projectile = getTargetProjectile();
         if (level == null || level.isClientSide || projectile == null || !isTargetProjectileValidForFire()) {
             stopCiwsFire();
             return;
         }
-        if (projectile != activeInterceptProjectile) {
-            activeInterceptProjectile = projectile;
+        if (!projectile.id().equals(activeInterceptProjectile)) {
+            activeInterceptProjectile = projectile.id();
             activeInterceptFireTicks = 0;
         }
 
@@ -158,32 +166,16 @@ public class BasicCIWSBlockEntity extends AbstractCIWSBlockEntity {
             return;
         }
         double alignment = getBarrelAimAlignment(targetPos);
-        if (alignment < FIRE_ALIGNMENT_THRESHOLD) {
-            return;
-        }
-        if (queueCurrentBarrelFiringEffects()) {
-            return;
-        }
-
-        // Function: projectile cleanup must respect the lock-time budget derived from the original lock distance.
+        // Traverse keeps firing, but only aimed shots advance the new target's own counter.
+        if (queueCurrentBarrelFiringEffects() || alignment < FIRE_ALIGNMENT_THRESHOLD) return;
         activeInterceptFireTicks++;
-        if (activeInterceptFireTicks >= activeInterceptRequiredFireTicks && alignment >= HIT_ALIGNMENT_THRESHOLD) {
-            projectile.discard();
+        if (activeInterceptFireTicks >= projectile.fireTicks() && alignment >= HIT_ALIGNMENT_THRESHOLD) {
+            projectile.remove();
             clearTargetProjectile();
             activeInterceptProjectile = null;
             activeInterceptFireTicks = 0;
-            activeInterceptRequiredFireTicks = 1;
-        }
-
-    }
-
-    @Override
-    protected void onProjectileTargetLocked(Entity projectile, double lockDistance) {
-        // Function: freeze the minimum interception time from the first lock distance so later approach does not shorten it.
-        activeInterceptRequiredFireTicks = Math.max(1, Mth.ceil(lockDistance / 10.0D));
-        if (projectile != activeInterceptProjectile) {
-            activeInterceptProjectile = projectile;
-            activeInterceptFireTicks = 0;
+            // Reuse the same spatial snapshot. The next burst starts on the next game tick.
+            tryFindTargetProjectile();
         }
     }
 
@@ -199,7 +191,9 @@ public class BasicCIWSBlockEntity extends AbstractCIWSBlockEntity {
         if (level == null || level.isClientSide) {
             return false;
         }
-        return getCannonMuzzleWorld(targetPos) != null && getBarrelAimAlignment(targetPos) >= FIRE_ALIGNMENT_THRESHOLD;
+        boolean transferring = aimtype == 2 && firingEffectsLatched && isTargetProjectileValidForFire();
+        return getCannonMuzzleWorld(targetPos) != null
+                && (transferring || getBarrelAimAlignment(targetPos) >= FIRE_ALIGNMENT_THRESHOLD);
     }
 
     private double getBarrelAimAlignment(Vec3 target) {
@@ -283,14 +277,14 @@ public class BasicCIWSBlockEntity extends AbstractCIWSBlockEntity {
         }
 
         // Function: once CIWS has opened fire, visuals stay live through target swaps until no valid target remains.
-        return hasValidTargetForCiwsFire();
+        return hasValidTargetForCiwsFire() && hasControlSeatPower() && hasAmmoReady();
     }
 
     private void stopCiwsFire() {
         firingEffectsLatched = false;
         activeInterceptProjectile = null;
         activeInterceptFireTicks = 0;
-        activeInterceptRequiredFireTicks = 1;
+
         if (shootAnimationActive) {
             // Function: stop the looped fire animation as soon as the turret loses lock or target.
             stopTriggeredAnim("controller", "shoot");

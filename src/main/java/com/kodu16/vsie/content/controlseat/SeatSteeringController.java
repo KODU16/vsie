@@ -9,15 +9,17 @@ public final class SeatSteeringController {
 
     public static Vector3d deltaOmega(Vector3dc input, Vector3dc omega, SeatSteeringSettings settings,
                                       double maxAcceleration, double seconds, boolean assisted) {
-        if (!(seconds > 0) || !(maxAcceleration > 0)) return new Vector3d();
+        if (!Double.isFinite(seconds) || !Double.isFinite(maxAcceleration)
+                || !(seconds > 0) || !(maxAcceleration > 0) || !input.isFinite() || !omega.isFinite()) return new Vector3d();
         Vector3d error;
         if (assisted) {
-            // Exponential rate tracking gives consistent braking across physics substep frequencies.
+            // Build turns at the personal response; brake three times faster before reversing direction.
+            double build = -Math.expm1(-settings.response() * seconds);
+            double brake = -Math.expm1(-3.0 * settings.response() * seconds);
             error = new Vector3d(
-                    command(input.x()) * Math.toRadians(settings.rollDegrees()) - omega.x(),
-                    command(input.y()) * Math.toRadians(settings.yawDegrees()) - omega.y(),
-                    command(input.z()) * Math.toRadians(settings.pitchDegrees()) - omega.z());
-            error.mul(-Math.expm1(-settings.response() * seconds));
+                    assistedDelta(omega.x(), command(input.x()) * Math.toRadians(settings.rollDegrees()), build, brake),
+                    assistedDelta(omega.y(), command(input.y()) * Math.toRadians(settings.yawDegrees()), build, brake),
+                    assistedDelta(omega.z(), command(input.z()) * Math.toRadians(settings.pitchDegrees()), build, brake));
         } else {
             // Without assist, stick deflection controls acceleration; only the full configured rate caps it.
             double responseStep = settings.response() * seconds;
@@ -29,6 +31,12 @@ public final class SeatSteeringController {
         double limit = maxAcceleration * seconds, length = error.length();
         if (length > limit) error.mul(limit / length);
         return error;
+    }
+
+    // Split at zero so reversal first cancels existing rotation, then builds the opposite turn.
+    private static double assistedDelta(double now, double wanted, double build, double brake) {
+        double middle = Math.max(Math.min(0, now), Math.min(Math.max(0, now), wanted));
+        return brake * (middle - now) + build * (wanted - middle);
     }
 
     private static double manualDelta(double input, double omega, float degrees, double responseStep) {

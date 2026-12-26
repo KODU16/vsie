@@ -8,6 +8,18 @@ import java.util.List;
 /** Clips the final smoothed polyline by arc length, interpolating the last retained segment exactly. */
 public final class TrailLengthLimit {
     private TrailLengthLimit() { }
+    /** Ensure clipped short trails have interior samples for a visible fade profile. */
+    public static <T> List<T> refineForFade(List<T> points, Interpolator<T> interpolation) {
+        if (points.size() < 2 || points.size() >= 5) return points;
+        int divisions = (int) Math.ceil(4.0 / (points.size() - 1));
+        List<T> result = new ArrayList<>((points.size() - 1) * divisions + 1);
+        for (int i = 0; i < points.size() - 1; i++) {
+            for (int step = 0; step < divisions; step++)
+                result.add(interpolation.interpolate(points.get(i), points.get(i + 1), step / (double) divisions));
+        }
+        result.add(points.getLast());
+        return result;
+    }
     @FunctionalInterface
     public interface Interpolator<T> { T interpolate(T from, T to, double fraction); }
 

@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 public record EnemyThrusterSettingsC2SPacket(
-        BlockPos pos, double maxTrailLength
+        BlockPos pos, double maxTrailLength, double retentionSeconds
 ) implements CustomPacketPayload {
     public static final Type<EnemyThrusterSettingsC2SPacket> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(vsie.ID, "enemy_thruster_settings")
@@ -26,11 +26,12 @@ public record EnemyThrusterSettingsC2SPacket(
     private static void encode(EnemyThrusterSettingsC2SPacket packet, FriendlyByteBuf buffer) {
         buffer.writeBlockPos(packet.pos);
         buffer.writeDouble(packet.maxTrailLength);
+        buffer.writeDouble(packet.retentionSeconds);
     }
 
     private static EnemyThrusterSettingsC2SPacket decode(FriendlyByteBuf buffer) {
         return new EnemyThrusterSettingsC2SPacket(
-                buffer.readBlockPos(), buffer.readDouble()
+                buffer.readBlockPos(), buffer.readDouble(), buffer.readDouble()
         );
     }
 
@@ -39,7 +40,8 @@ public record EnemyThrusterSettingsC2SPacket(
             if (!(context.player() instanceof ServerPlayer player)
                     || !(player.containerMenu instanceof EnemyThrusterContainerMenu menu)
                     || !menu.getBlockPosition().equals(packet.pos)
-                    || !Double.isFinite(packet.maxTrailLength)) {
+                    || !Double.isFinite(packet.maxTrailLength)
+                    || !Double.isFinite(packet.retentionSeconds) || packet.retentionSeconds < 0) {
                 return;
             }
             BlockEntity blockEntity = player.serverLevel().getBlockEntity(packet.pos);
@@ -52,6 +54,7 @@ public record EnemyThrusterSettingsC2SPacket(
             }
             // Function: server-side clamping rejects numeric abuse while permitting valid GUI settings.
             thruster.setMaxTrailLength(packet.maxTrailLength);
+            thruster.setTrailRetentionSeconds(packet.retentionSeconds);
         });
     }
 

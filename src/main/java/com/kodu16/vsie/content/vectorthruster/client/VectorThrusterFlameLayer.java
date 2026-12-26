@@ -14,6 +14,7 @@ import org.joml.Matrix4f;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.GeoRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
+import software.bernie.geckolib.util.RenderUtil;
 
 public class VectorThrusterFlameLayer extends GeoRenderLayer<AbstractVectorThrusterBlockEntity> {
 
@@ -55,6 +56,18 @@ public class VectorThrusterFlameLayer extends GeoRenderLayer<AbstractVectorThrus
             return;
         }
 
+        // Gecko's bone layer is back in model coordinates: explicitly move to the emitter pivot before drawing.
+        poseStack.pushPose();
+        RenderUtil.translateToPivotPoint(poseStack, bone);
+        try {
+            renderNozzleFlame(poseStack, animatable, bufferSource, partialTick);
+        } finally {
+            poseStack.popPose();
+        }
+    }
+
+    private void renderNozzleFlame(PoseStack poseStack, AbstractVectorThrusterBlockEntity animatable,
+                                   MultiBufferSource bufferSource, float partialTick) {
         float flameLength = animatable.getRaycastDistance();
         ThrusterTrailRenderer.render(poseStack, animatable, bufferSource);
         // Function: the rail override ends after the trail pass so no vector-thruster flame is emitted.

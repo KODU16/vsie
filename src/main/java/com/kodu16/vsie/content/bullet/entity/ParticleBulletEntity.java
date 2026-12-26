@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.bullet.entity;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.content.bullet.BulletData;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -9,7 +11,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 
 public class ParticleBulletEntity extends AbstractBulletEntity {
-    public static final double SPEED = 30.0D;
+    public static final double SPEED = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_SPEED;
     private static final double SHIP_BLOCK_BREAK_RADIUS = 3.0D;
     private static final float BLOCK_BREAK_TNT_CHANCE = 0.1F;
     private boolean explodesOnBlockHit = false;
@@ -70,16 +72,10 @@ public class ParticleBulletEntity extends AbstractBulletEntity {
         }
 
         if (level() instanceof ServerLevel serverLevel) {
-            destroyBlocksInSphere(serverLevel, result.getLocation(), getBlockBreakRadius());
-            serverLevel.explode(
-                    this,
-                    result.getLocation().x,
-                    result.getLocation().y,
-                    result.getLocation().z,
-                    3.0F,
-                    false,
-                    Level.ExplosionInteraction.NONE
-            );
+            // Terrain damage and the entity shockwave have independent radii.
+            var profile = CombatDamage.bullet(this);
+            if (profile.blocks()) destroyBlocksInSphere(serverLevel, result.getLocation(), profile.size(getBlockBreakRadius()));
+            profile.blast(serverLevel,this,result.getLocation(),3);
         }
         discard();
     }

@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.turret.heavyturret.heavylaserturret;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.cooldown.FireCooldown;
 import com.kodu16.vsie.content.turret.TurretData;
 import com.kodu16.vsie.content.turret.client.LaserTurretSoundManager;
@@ -60,7 +62,7 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
         if (level == null || level.isClientSide()) {
             return;
         }
-        if (!isHeavyFireRequested()) {
+        if (!isEnemyControlled() && !isHeavyFireRequested()) {
             if (targetDistance > 0.0D) {
                 // Function: releasing fire input hides the persistent heavy laser beam without affecting the alternating 2/3-tick hit cadence.
                 targetDistance = 0.0D;
@@ -201,9 +203,24 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
     }
 
     @Override
-    public boolean isFireTypeSelectable(int fireType) {
-        // Function: heavy laser currently only supports automatic targeting until manual and smart aim paths are finished.
-        return fireType == 1;
+    protected void shootManualTarget(Vec3 fireTarget) {
+        // Manual and unlocked smart shots have no selected ship. Trace from the actual muzzle.
+        if (level == null || level.isClientSide) return;
+        BlockHitResult hit = traceHeavyLaserHit(level, fireTarget);
+        Vec3 muzzle = resolveLaserMuzzleWorld(fireTarget);
+        var contact = CombatDamage.firstLiving(level,muzzle == null ? currentworldpos : muzzle,
+                hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : fireTarget);
+        if (contact != null) {
+            syncVisualLaserDistance((muzzle == null ? currentworldpos : muzzle).distanceTo(contact.getLocation()));
+            triggerAnim("controller","shoot");
+            CombatDamage.of("turrets.heavy_laser_turret").hit(contact.getEntity(),level.damageSources().generic(),15);
+            return;
+        }
+        syncVisualLaserDistance(resolveVisualImpactDistance(hit, fireTarget));
+        triggerAnim("controller", "shoot");
+        if (hit.getType() == HitResult.Type.BLOCK && !isBlockOnSameShipAsTurret(hit.getBlockPos())) {
+            applyHeavyLaserHit(level, hit.getBlockPos());
+        }
     }
 
     @Override
@@ -224,7 +241,8 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
             return;
         }
 
-        Vec3 targetPos = targetentity.position();
+        // Trace and visible aim must share the collision-box center, never the entity feet.
+        Vec3 targetPos = getEntityAimPoint(targetentity);
         BlockHitResult hitResult = traceHeavyLaserHit(level, targetPos);
         syncVisualLaserDistance(resolveVisualImpactDistance(hitResult, targetPos));
         triggerAnim("controller", "shoot");
@@ -233,7 +251,7 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
             return;
         }
         // Function: laser damage is not fire damage, so fire-immune mobs must still take beam hits.
-        targetentity.hurt(level.damageSources().generic(), 15.0F);
+        CombatDamage.of("turrets.heavy_laser_turret").hit(targetentity,level.damageSources().generic(),15);
     }
 
     @Override
@@ -247,7 +265,10 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
         if (hitPos.equals(BlockPos.ZERO)) {
             return;
         }
-        syncVisualLaserDistance(currentworldpos.distanceTo(Vec3.atCenterOf(hitPos)));
+        // Stored plot coordinates must be transformed before measuring the rendered beam.
+        var ship = ServerShipUtils.getSubLevelAtBlockPos(level, hitPos);
+        syncVisualLaserDistance(currentworldpos.distanceTo(ship == null ? Vec3.atCenterOf(hitPos)
+                : ServerShipUtils.getBlockCenterWorld(ship, hitPos)));
         triggerAnim("controller", "shoot");
         applyHeavyLaserHit(level, hitPos);
     }
@@ -286,13 +307,13 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
             return BlockHitResult.miss(from, Direction.UP, BlockPos.containing(from));
         }
         // Function: heavy laser beams ignore unloaded chunks instead of forcing distant chunk collision checks.
-        return LoadedChunkRaycast.clipIgnoringUnloadedChunks(
+        return LoadedChunkRaycast.clipBeam(
                 level,
                 from,
                 target,
                 ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE,
-                CollisionContext.empty()
+                CollisionContext.empty(), this::configureShipTargetClipContext
         );
     }
 
@@ -329,25 +350,8 @@ public class HeavyLaserTurretBlockEntity extends AbstractHeavyTurretBlockEntity 
     }
 
     private void applyHeavyLaserHit(Level level, BlockPos hitPos) {
-        BlockPos bodyHitPos = resolveSubLevelBodyHitPos(level, hitPos);
-        // Function: heavy laser now reuses medium laser's body-hit cleanup path and only expands the cleared cube to 3x3x3.
-        if (breaksBlocksEnabled()) {
-            for (BlockPos pos : BlockPos.betweenClosed(
-                    bodyHitPos.offset(-HIT_CLEAR_RADIUS, -HIT_CLEAR_RADIUS, -HIT_CLEAR_RADIUS),
-                    bodyHitPos.offset(HIT_CLEAR_RADIUS, HIT_CLEAR_RADIUS, HIT_CLEAR_RADIUS)
-            )) {
-                breakTurretTargetBlockAsMined(level, pos);
-            }
-        }
-        level.explode(
-                null,
-                hitPos.getX() + 0.5D,
-                hitPos.getY() + 0.5D,
-                hitPos.getZ() + 0.5D,
-                LASER_EXPLOSION_RADIUS,
-                false,
-                Level.ExplosionInteraction.NONE
-        );
+        // Keep the laser footprint independent of its shockwave.
+        impactArmor(level,resolveSubLevelBodyHitPos(level,hitPos),CombatDamage.of("turrets.heavy_laser_turret"),HIT_CLEAR_RADIUS,LASER_EXPLOSION_RADIUS);
     }
 
     private BlockPos resolveSubLevelBodyHitPos(Level level, BlockPos hitPos) {

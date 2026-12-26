@@ -7,6 +7,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Maximum trail length is distance along the curved trail, independent of sample spacing or ship speed. */
 class TrailLengthLimitTest {
+    @Test void clippingAcrossAWideHighSpeedGapRetainsInteriorFadeSamples() {
+        // At 5 Hz sampling, a moving enemy can span far more than a ten-block trail cap in one sample.
+        var clipped = clip(List.of(new Vector3d(-100, 0, 0), new Vector3d()), 10);
+        var visible = TrailLengthLimit.refineForFade(clipped,
+                (a, b, t) -> new Vector3d(a).lerp(b, t));
+        assertTrue(visible.size() >= 5, "Two zero-alpha end rings cannot produce a visible tube");
+        assertEquals(-10, visible.getFirst().x, 1E-12);
+        assertEquals(0, visible.getLast().x, 1E-12);
+    }
     private static List<Vector3d> clip(List<Vector3d> points, double limit) {
         return TrailLengthLimit.clipFromEnd(points, limit, Vector3d::distance,
                 (from, to, fraction) -> new Vector3d(from).lerp(to, fraction));

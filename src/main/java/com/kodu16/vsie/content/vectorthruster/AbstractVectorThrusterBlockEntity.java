@@ -79,6 +79,7 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
             initializedFacing = facing;
             hasInitialized = true;
         }
+        if (tickAutomaticVisual()) return;
         SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, this.getBlockPos());
         if (!(subLevel instanceof ServerSubLevel serverSubLevel)) {
             applyVisualState(level, state, 0.0D, 0.0D, 0.0D);
@@ -104,6 +105,7 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
                 thrusterData.getInputtorque(),leverShip,new Quaterniond(pose.orientation()),new Vector3d(pose.scale()),
                 thrusterData.getCoordAxis(),getForceCoefficient(),thrusterData.getSameFacingMaxThrustSum(),
                 getMaxThrust() > EPSILON ? getTorqueCoefficient()/getMaxThrust() : 0);
+        // The shared jet-frame solver already includes the model-axis signs; do not invert them again.
         applyVisualState(level,state,aim.angles().roll(),aim.angles().pitch(),throttle);
     }
 
@@ -209,6 +211,21 @@ public abstract class AbstractVectorThrusterBlockEntity extends AbstractThruster
         }
         return nozzle;
     }
+
+    /** Keep retained trail samples and the live render head at the moving exhaust mouth, not block center. */
+    private Vec3 nozzlePosition(boolean renderPose) {
+        var angles = renderedPose == null ? new VectorThrusterAim.Angles(spinrad, pitchrad) : renderedPose.angles();
+        Direction facing = getBlockState().hasProperty(FACING) ? getBlockState().getValue(FACING) : Direction.NORTH;
+        Vector3d offset = VectorThrusterAim.installationBasis(facing.getStepX(), facing.getStepY(), facing.getStepZ())
+                .transform(VectorThrusterAim.nozzleOrigin(angles.roll(), angles.pitch()));
+        Vec3 local = Vec3.atCenterOf(getBlockPos()).add(offset.x, offset.y, offset.z);
+        SubLevel ship = getLevel() == null ? null : ServerShipUtils.getSubLevelAtBlockPos(getLevel(), getBlockPos());
+        if (renderPose && ship instanceof ClientSubLevel client) return client.renderPose().transformPosition(local);
+        return ship == null ? local : ship.logicalPose().transformPosition(local);
+    }
+
+    @Override protected Vec3 getTrailSampleWorldPosition() { return nozzlePosition(false); }
+    @Override public Vec3 getTrailRenderWorldPosition() { return nozzlePosition(true); }
 
     @Override public Vec3 getTrailWorldOffset() {
         // Preserve Sable scale: the guide should have the same world-space length as the rendered flame bone.

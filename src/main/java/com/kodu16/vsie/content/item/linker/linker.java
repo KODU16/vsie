@@ -4,6 +4,7 @@ import com.kodu16.vsie.content.controlseat.vehicle.VehicleWheelControl;
 
 import com.kodu16.vsie.content.controlseat.AbstractControlSeatBlockEntity;
 import com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity;
+import com.kodu16.vsie.content.controlseat.server.SeatRegistry;
 import com.kodu16.vsie.content.misc.electromagnet_rail.structure.core.ElectroMagnetRailCoreBlockEntity;
 import com.kodu16.vsie.content.misc.enemy_cannon.EnemyCannonBlockEntity;
 import com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlockEntity;
@@ -22,10 +23,12 @@ import com.kodu16.vsie.content.weapon.missile_launcher.block.VerticleLaunchingSl
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.utility.ItemStackNbt;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
@@ -315,15 +318,47 @@ public class linker extends Item {
     private InteractionResult linkControlSeatPeripheral(ServerPlayer player, AbstractControlSeatBlockEntity controlSeat,
                                                         BlockPos controllerPos, Vec3 peripheralPos, BlockPos clickedPos, BlockEntity clickedBlockEntity,
                                                         int type, String displayName) {
-        if (!controlSeat.supportsLinkedPeripheralType(type)) {
+        if (!bindControlSeatPeripheral(controlSeat, clickedBlockEntity, type)) {
             showLinkerMessage(player, "cannot_link_to_control_seat");
             return InteractionResult.CONSUME;
         }
-        setStoredPeripheralControlSeat(clickedBlockEntity, controllerPos);
-        // Function: keep the original control-seat linker peripheral type ids for existing control logic.
-        controlSeat.addLinkedPeripheral(peripheralPos, type);
         showLinkerMessage(player, "linked_peripheral", linkerTargetText(displayName), clickedPos.toShortString(), controllerPos.toShortString());
         return InteractionResult.CONSUME;
+    }
+
+    /** Placement and the manual linker share compatibility, reciprocal ownership and client synchronization. */
+    private static boolean bindControlSeatPeripheral(AbstractControlSeatBlockEntity seat, BlockEntity peripheral, int type) {
+        if (!seat.supportsLinkedPeripheralType(type)) return false;
+        // Register ownership first so peripheral setters can immediately discard standalone FE.
+        seat.addLinkedPeripheral(Vec3.atLowerCornerOf(peripheral.getBlockPos()), type);
+        setStoredPeripheralControlSeat(peripheral, seat.getBlockPos());
+        return true;
+    }
+
+    /** Bind only a newly placed compatible peripheral, using the existing sublevel-to-seat index. */
+    public static boolean autoLinkPlacedPeripheral(BlockEntity peripheral) {
+        if (peripheral == null || peripheral.isRemoved() || !(peripheral.getLevel() instanceof ServerLevel level)) return false;
+        int type = getControlSeatPeripheralType(peripheral);
+        if (type < 0 && !(peripheral instanceof ElectroMagnetRailCoreBlockEntity)) return false;
+        SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(level, peripheral.getBlockPos());
+        if (!(ship instanceof ServerSubLevel serverShip)) return false;
+        ControlSeatBlockEntity seat = SeatRegistry.resolveControlSeat(serverShip);
+        if (seat == null || seat.isRemoved() || seat.getLevel() != level
+                || !areOnSameSubLevel(level, seat.getBlockPos(), peripheral.getBlockPos())) return false;
+        // Rail cores store a power-source link directly rather than occupying a peripheral list slot.
+        if (peripheral instanceof ElectroMagnetRailCoreBlockEntity core) {
+            if (seat.getBlockPos().equals(core.getLinkedControlSeatPos())) return false;
+            core.setLinkedControlSeatPos(seat.getBlockPos());
+            core.sendData();
+            return true;
+        }
+        if (!seat.supportsLinkedPeripheralType(type)) return false;
+        BlockPos previousPos = getStoredLinkedControlSeatPos(peripheral);
+        // Preserve an established reciprocal link, including manual links made before the queued placement runs.
+        if (previousPos != null && level.isLoaded(previousPos)
+                && level.getBlockEntity(previousPos) instanceof AbstractControlSeatBlockEntity previous
+                && previous.hasLinkedPeripheral(Vec3.atLowerCornerOf(peripheral.getBlockPos()), type)) return false;
+        return bindControlSeatPeripheral(seat, peripheral, type);
     }
 
     private InteractionResult tryToggleStoredLink(Level level, ServerPlayer player, ItemStack stack, CompoundTag nbt,
@@ -429,7 +464,7 @@ public class linker extends Item {
         return InteractionResult.CONSUME;
     }
 
-    private int getControlSeatPeripheralType(BlockEntity blockEntity) {
+    private static int getControlSeatPeripheralType(BlockEntity blockEntity) {
         if (blockEntity instanceof VehicleWheelControl) return AbstractControlSeatBlockEntity.WHEEL_SUSPENSION_PERIPHERAL_TYPE;
         if (blockEntity instanceof VerticleLaunchingSlotBlockEntity) {
             return -1;
@@ -470,7 +505,7 @@ public class linker extends Item {
         return -1;
     }
 
-    private BlockPos getStoredLinkedControlSeatPos(BlockEntity blockEntity) {
+    private static BlockPos getStoredLinkedControlSeatPos(BlockEntity blockEntity) {
         if (blockEntity instanceof VehicleWheelControl wheel) return wheel.vsie$getVehicleSeat();
         if (blockEntity instanceof EnemyThrusterBlockEntity thruster) return thruster.getLinkedEnemyCorePos();
         if (blockEntity instanceof EnemyCannonBlockEntity cannon) {
@@ -530,7 +565,7 @@ public class linker extends Item {
         return false;
     }
 
-    private boolean areOnSameSubLevel(Level level, BlockPos firstPos, BlockPos secondPos) {
+    private static boolean areOnSameSubLevel(Level level, BlockPos firstPos, BlockPos secondPos) {
         SubLevel firstSubLevel = ServerShipUtils.getSubLevelAtBlockPos(level, firstPos);
         SubLevel secondSubLevel = ServerShipUtils.getSubLevelAtBlockPos(level, secondPos);
         if (firstSubLevel == null || secondSubLevel == null) {
@@ -553,7 +588,7 @@ public class linker extends Item {
         return true;
     }
 
-    private void setStoredPeripheralControlSeat(BlockEntity blockEntity, BlockPos controlSeatPos) {
+    private static void setStoredPeripheralControlSeat(BlockEntity blockEntity, BlockPos controlSeatPos) {
         if (blockEntity instanceof VehicleWheelControl wheel) {
             wheel.vsie$setVehicleSeat(controlSeatPos);
             return;

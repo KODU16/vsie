@@ -1,0 +1,28 @@
+{
+  "name": "15 · Packaging and Sharing",
+  "icon": "minecraft:bundle",
+  "category": "vsie:custom_system",
+  "sortnum": 15,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Building the ZIP",
+      "text": "Click Resource Library at the top of the editor or run /aeroie library. Select saved parts, click Export ZIP, and enter a package name and ID.$(br2)The archive is saved as AeroIE_custom/package name.zip. Renaming the file preserves the name and ID stored inside it."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Dependencies Came Along",
+      "text": "Referenced OBJ, MTL, PNG, GeckoLib models and animations, projectile models, Photon effects, and their dependencies are packed automatically; the item icon and ingredient table already live inside the definition.$(br2)Loose OBJ files, standalone effects, and standalone animations are not separate choices — they travel with whatever references them.$(br2)Shipping a bare .turret.json ships nothing: it holds references, not models."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Using It Elsewhere",
+      "text": "Place the ZIP directly in the other instance's AeroIE_custom folder. It loads at startup, or click Scan / Load to refresh.$(br2)Published parts are available at the workbench and in the placer. The workbench and item tooltips display the package name and ID.$(br2)ZIPs store encrypted part data. Keep the original AeroIE_custom project files for editing."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Servers and Sync",
+      "text": "Place the ZIP directly in the server's AeroIE_custom folder.$(br2)The server validates and distributes a custom-library snapshot when players connect. Clients need a matching version of AeroIE and its dependencies.$(br2)Operators can run /aeroie sync_custom_library to rescan and redistribute. Identical snapshots reuse the client cache, and disconnecting restores local resources."
+    }
+  ]
+}

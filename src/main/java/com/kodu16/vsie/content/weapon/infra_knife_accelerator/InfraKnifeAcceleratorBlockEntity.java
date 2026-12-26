@@ -72,7 +72,8 @@ public class InfraKnifeAcceleratorBlockEntity extends AbstractWeaponBlockEntity 
 
     @Override
     public float getmaxrange() {
-        return 512;
+        // Keep energy weapons on the shared long-range limit.
+        return ENERGY_WEAPON_RANGE;
     }
 
     @Override

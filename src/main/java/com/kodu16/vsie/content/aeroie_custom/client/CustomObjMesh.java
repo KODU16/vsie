@@ -30,6 +30,7 @@ final class CustomObjMesh {
     private static final int MAX_SOURCE_LINES = 2_000_000;
     private final Map<String, List<DrawVertex>> trianglesByMaterial;
     private final Vector3f center;
+    private final Map<List<String>,CustomObjMesh> groupedMeshes = new LinkedHashMap<>();
     private final float localLightRadius;
 
     private CustomObjMesh(Map<String, List<DrawVertex>> trianglesByMaterial, Vector3f center) {
@@ -218,7 +219,47 @@ final class CustomObjMesh {
         else renderMaterial(identity, consumer, material, 0);
     }
 
-    void closeGpu() { CustomObjGpu.release(this); }
+    /** Material groups with the same resolved texture share one immutable GPU allocation. */
+    CustomObjMesh grouped(List<String> materials) {
+        return groupedMeshes.computeIfAbsent(List.copyOf(materials), keys -> {
+            List<DrawVertex> merged = new ArrayList<>();
+            for (String key : keys) merged.addAll(trianglesByMaterial.getOrDefault(key,List.of()));
+            return new CustomObjMesh(Map.of("",merged),center);
+        });
+    }
+
+    /** Keep UV seams, hard normals and emissive flags in the full-attribute deduplication key. */
+    Indexed indexed(String material) {
+        var unique = new LinkedHashMap<DrawVertex,Integer>();
+        var indices = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        var groups = material == null ? trianglesByMaterial.values()
+                : List.of(trianglesByMaterial.getOrDefault(material,List.of()));
+        for (var vertices : groups) for (int i=0;i+3<vertices.size();i+=4) {
+            int[] quad = new int[4];
+            for (int j=0;j<4;j++) quad[j]=unique.computeIfAbsent(vertices.get(i+j), ignored -> unique.size());
+            indices.add(quad[0]); indices.add(quad[1]); indices.add(quad[2]);
+            if (quad[2]!=quad[3]) { indices.add(quad[2]); indices.add(quad[3]); indices.add(quad[0]); }
+        }
+        return new Indexed(new ArrayList<>(unique.keySet()),indices.toIntArray());
+    }
+    record Indexed(List<DrawVertex> vertices,int[] indices) {
+        void write(VertexConsumer consumer, boolean preview, CustomObjMesh owner, int light) {
+            if (!preview) { renderVertices(new PoseStack(),consumer,vertices,light); return; }
+            Vector3f origin=owner.center==null?new Vector3f():owner.center;
+            for (var draw:vertices) {
+                var p=draw.vertex.position; var n=draw.vertex.normal;
+                float brightness=draw.emissive?1:com.kodu16.vsie.content.worldobj.WorldObjLocalLight.brightness(
+                        p.x,p.y,p.z,n.x,n.y,n.z,origin.x,origin.y,origin.z,owner.localLightRadius);
+                int shade=Math.round(255*brightness);
+                consumer.addVertex(p.x,p.y,p.z).setColor(shade,shade,shade,255).setUv(draw.vertex.uv.x,1-draw.vertex.uv.y);
+            }
+        }
+    }
+    void closeGpu() {
+        CustomObjGpu.release(this);
+        groupedMeshes.values().forEach(CustomObjMesh::closeGpu);
+        groupedMeshes.clear();
+    }
 
     void render(PoseStack poseStack, VertexConsumer consumer, int light) {
         for (List<DrawVertex> materialTriangles : trianglesByMaterial.values()) {

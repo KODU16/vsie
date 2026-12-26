@@ -24,6 +24,7 @@ public record EnemyCoreSettingsC2SPacket(
         double maxSpeed,
         double maxAcceleration,
         int maxEnemyThrusters,
+        boolean largeShipMode,
         EnemyAiSettings aiSettings, double[] dropChances
 ) implements CustomPacketPayload {
     public static final Type<EnemyCoreSettingsC2SPacket> TYPE = new Type<>(
@@ -42,6 +43,8 @@ public record EnemyCoreSettingsC2SPacket(
         // Keep the acceleration limit authoritative on the server and paired with decode.
         buffer.writeDouble(packet.maxAcceleration);
         buffer.writeVarInt(packet.maxEnemyThrusters);
+        // The mode travels with the rest of the per-core motion settings.
+        buffer.writeBoolean(packet.largeShipMode);
         // Named skill fields share the disk/menu format and remain bounded after decoding.
         buffer.writeNbt(EnemyAiData.write(packet.aiSettings));
         for (int i = 0; i < 8; i++) buffer.writeDouble(packet.dropChances[i]);
@@ -57,6 +60,7 @@ public record EnemyCoreSettingsC2SPacket(
                 buffer.readDouble(),
                 buffer.readDouble(),
                 buffer.readVarInt(),
+                buffer.readBoolean(),
                 EnemyAiData.read(buffer.readNbt()), readDropChances(buffer)
         );
     }
@@ -100,6 +104,7 @@ public record EnemyCoreSettingsC2SPacket(
                         packet.maxSpeed,
                         packet.maxAcceleration,
                         packet.maxEnemyThrusters,
+                        packet.largeShipMode,
                         packet.aiSettings
                 );
                 controller.getCoreDrops().setChances(packet.dropChances);

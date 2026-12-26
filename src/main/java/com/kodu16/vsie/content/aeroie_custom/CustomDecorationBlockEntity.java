@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
+import com.kodu16.vsie.utility.NbtUtf8;
+
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import net.minecraft.core.BlockPos;
@@ -55,7 +57,7 @@ public final class CustomDecorationBlockEntity extends SmartBlockEntity
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
-        tag.putString(DEFINITION_TAG, definitionJson);
+        NbtUtf8.put(tag, DEFINITION_TAG, definitionJson);
     }
 
     @Override
@@ -63,7 +65,7 @@ public final class CustomDecorationBlockEntity extends SmartBlockEntity
         super.read(tag, registries, clientPacket);
         if (tag.contains(DEFINITION_TAG)) {
             try {
-                restoreDefinition(CustomDeviceDefinition.fromJson(tag.getString(DEFINITION_TAG)));
+                restoreDefinition(CustomDeviceDefinition.fromJson(NbtUtf8.get(tag, DEFINITION_TAG)));
             } catch (IllegalArgumentException ignored) {
                 // Invalid migrated data keeps the safe empty decoration definition.
             }

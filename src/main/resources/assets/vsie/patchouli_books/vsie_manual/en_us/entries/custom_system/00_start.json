@@ -6,13 +6,18 @@
   "pages": [
     {
       "type": "patchouli:text",
-      "title": "First, Three Ideas",
-      "text": "Models provide appearance; bones describe how parts move together; definitions store resource references, bones, and gameplay settings. Start with one simple placeable model, then add movement, firing, and effects. Most settings can be edited without writing JSON."
+      "title": "What a Custom Part Is",
+      "text": "A custom part is a turret, weapon, thruster, or decoration that you build yourself, either out of blocks in the world or as a model in Blockbench. It is not just a retextured block: once mounted on a ship it behaves like a built-in part — linked to a Control Seat, drawing energy or ammunition, and appearing in weapon channels.$(br2)There are four types: turret, weapon, thruster, and decoration."
     },
     {
       "type": "patchouli:text",
-      "title": "Choose a Route",
-      "text": "Recommended order: tools and resources → new device → model transforms → bones → settings for your device → save and place. Existing Blockbench assets can use the GeckoLib import route. Use Decoration for appearance only; prefer GeckoLib when retaining an authored skeleton and animation."
+      "title": "Two Routes",
+      "text": "Route one: build the shape out of blocks in the world and export it with the Region OBJ Export Tool. This is the fastest start and suits converting existing builds into parts.$(br2)Route two: author a GeckoLib model in Blockbench, export a .geo.json, and import it directly. This keeps your own skeleton and animations, and suits parts that need refined geometry or a firing animation.$(br2)If you only want something that turns and moves visually, use decoration. If you want to keep your own skeleton and animation, use GeckoLib."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Reading Order",
+      "text": "Tools and permissions → resources → new part → position and pivot → bones and emission points → (GeckoLib import) → parameters for your device type → animation and effects → save and place → crafting → packaging.$(br2)For a first attempt, take a decoration all the way through build → bind → save → place before trying a turret."
     }
   ]
 }

@@ -1,6 +1,9 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
 import com.google.gson.Gson;
+import com.kodu16.vsie.config.CustomDeviceServerConfig;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 
@@ -15,19 +18,31 @@ import java.util.regex.Pattern;
 /** Serializable custom-device skeleton shared by the editor, item and block entities. */
 public final class CustomDeviceDefinition {
     public static final int FORMAT_VERSION = 1;
-    public static final int MAX_BONES = 64;
-    public static final int MAX_JSON_LENGTH = 262_144;
+    // Gameplay attachment slots have their own budget, independent of the skeleton placement policy.
+    public static final int MAX_EMITTERS = 64;
+    public static final int MAX_JSON_LENGTH = 1_048_576;
+    public static final int MAX_DESCRIPTION_LENGTH = 256;
     public static final List<String> REQUIRED_BONES = List.of("root", "turret", "cannon", "long_cannon");
     public static final List<String> DEVICE_TYPES = List.of("turret", "weapon", "thruster", "decoration");
     public static final List<String> TURRET_TYPES = List.of("turret", "heavyturret", "ciws");
-    public static final List<String> WEAPON_TYPES = List.of("energy", "projectile");
+    public static final List<String> WEAPON_TYPES = List.of("energy", "projectile", "mining_turret", "mining_weapon");
     private static final Pattern SAFE_ID = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     public int formatVersion = FORMAT_VERSION;
     public String deviceType = "turret";
     public String id = "custom_turret";
+    // Persistent registry key is independent of editable filenames and resource-package hashes.
+    public String componentId = "";
+    // Set by the ZIP importer and carried by recipe, item and block snapshots.
+    public String libraryNamespace;
+    public String libraryName;
+    public String libraryId;
     public String name = "Custom Turret";
+    // Plain description travels with exports, recipes, placed components and item snapshots.
+    public String description = "";
+    // A decoration pivot anchors only rendered geometry; placement still uses the clicked block face.
+    public String placementOriginBone = "";
     // Item icon and survival ingredients are serialized with old and new definition packages.
     public CustomCraftingSpec crafting = new CustomCraftingSpec();
     public String hudShortName = "";
@@ -36,6 +51,9 @@ public final class CustomDeviceDefinition {
     public String assetSource = "obj";
     public String geckoTexture = "";
     public String turretType = "turret";
+    // Optional external OGG references survive item, server and blueprint serialization.
+    public String fireSound = "";
+    public String workSound = "";
     public String fireAnimation = "";
     public String fireAnimationName = "";
     public int fireCooldownTicks = 20;
@@ -45,14 +63,28 @@ public final class CustomDeviceDefinition {
     public int flamepointCount = 0;
     public int trailpointCount = 0;
     public int energyPerTick = 1;
+    public int fortuneLevel = 0;
+
+    // Mining uses beam physics and an output-only inventory.
+    public boolean isMining() {
+        return "mining_turret".equals(weaponType) || "mining_weapon".equals(weaponType);
+    }
+
+    public boolean usesBeam() {
+        return "energy".equals(weaponType) || isMining();
+    }
     public int laserColor = 0xFF66CCFF;
     public float laserRadius = 0.25F;
     public String ammoItemId = "minecraft:arrow";
     public float projectileScale = 1.0F;
     public float projectileDamage = 15.0F;
     public float projectileExplosionRadius = 0.0F;
-    public int projectileLifetimeTicks = 20 * 15;
-    public float projectileSpeedBlocksPerSecond = 120.0F;
+    // Revision one migrates existing embedded/library definitions once and preserves subsequent editor changes.
+    public int projectileBallisticsRevision = 1;
+    public int projectileLifetimeTicks = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_LIFETIME;
+    public float projectileSpeedBlocksPerSecond = 800.0F;
+    // Seconds are independent of ticks; zero preserves the legacy non-penetrating impact.
+    public double projectilePenetrationSeconds = 0.0D;
     public CustomFxConfig projectileFx = new CustomFxConfig();
     // Visual snapshot is shared by turret and fixed-weapon projectiles; old definitions keep the default body.
     public CustomProjectileModel projectileModel = new CustomProjectileModel();
@@ -75,6 +107,7 @@ public final class CustomDeviceDefinition {
         CustomDeviceDefinition definition = new CustomDeviceDefinition();
         definition.deviceType = normalize(deviceType).toLowerCase(java.util.Locale.ROOT);
         definition.id = id;
+        definition.componentId = "aeroie_custom:" + java.util.UUID.randomUUID();
         definition.name = switch (definition.deviceType) {
             case "weapon" -> "Custom Weapon";
             case "thruster" -> "Custom Thruster";
@@ -106,14 +139,23 @@ public final class CustomDeviceDefinition {
     }
 
     public static CustomDeviceDefinition fromJson(String json) {
-        if (json == null || json.isBlank() || json.length() > MAX_JSON_LENGTH) {
+        if (json == null || json.isBlank() || oversizedJson(json)) {
             throw new IllegalArgumentException("Custom turret JSON is empty or too large");
         }
         try {
-            CustomDeviceDefinition definition = GSON.fromJson(json, CustomDeviceDefinition.class);
+            var parsed = com.google.gson.JsonParser.parseString(json);
+            if (!parsed.isJsonObject()) throw new IllegalArgumentException("Custom turret JSON has no root object");
+            var root = parsed.getAsJsonObject();
+            CustomDeviceDefinition definition = GSON.fromJson(root, CustomDeviceDefinition.class);
             if (definition == null) {
                 throw new IllegalArgumentException("Custom turret JSON has no root object");
             }
+            if (!root.has("projectileBallisticsRevision") && "projectile".equalsIgnoreCase(
+                    definition.weaponType == null ? "" : definition.weaponType.strip())) {
+                definition.projectileSpeedBlocksPerSecond = 800;
+                definition.projectileLifetimeTicks = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_LIFETIME;
+            }
+            definition.projectileBallisticsRevision = 1;
             definition.normalizeAndValidate();
             return definition;
         } catch (JsonParseException exception) {
@@ -124,7 +166,7 @@ public final class CustomDeviceDefinition {
     public String toJson() {
         normalizeAndValidate();
         String json = GSON.toJson(this);
-        if (json.length() > MAX_JSON_LENGTH) {
+        if (oversizedJson(json)) {
             throw new IllegalArgumentException("Custom turret JSON is too large");
         }
         return json;
@@ -132,6 +174,30 @@ public final class CustomDeviceDefinition {
 
     public CustomDeviceDefinition copy() {
         return fromJson(toJson());
+    }
+
+    public boolean isLibraryPart() {
+        return libraryNamespace != null && libraryNamespace.matches("aeroie_library_[a-f0-9]{32}");
+    }
+
+    /** Authoring cannot point a new definition at the extracted geometry of a published part. */
+    public boolean usesLibraryAssets() {
+        var paths = new ArrayList<>(List.of(geckoModel, geckoTexture, fireAnimation, fireSound, workSound, projectileFx.fx));
+        paths.addAll(projectileModel.paths());
+        for (var bone : bones) paths.addAll(List.of(bone.model, bone.texture, bone.pointFx.fx));
+        return paths.stream().anyMatch(path -> CustomDeviceStorage.isLibraryPath(Path.of(path)));
+    }
+
+    public void clearLibraryOrigin() {
+        libraryNamespace = libraryName = libraryId = null;
+    }
+
+    /** Legacy libraries are read-only and have no displayable package metadata. */
+    public List<net.minecraft.network.chat.Component> libraryOrigin() {
+        if (!isLibraryPart() || !CustomLibraryPackages.validName(libraryName) || !CustomLibraryPackages.validId(libraryId))
+            return List.of();
+        return List.of(net.minecraft.network.chat.Component.translatable("tooltip.vsie.custom_part.library_name", libraryName),
+                net.minecraft.network.chat.Component.translatable("tooltip.vsie.custom_part.library_id", libraryId));
     }
 
     public Bone findBone(String boneId) {
@@ -147,8 +213,18 @@ public final class CustomDeviceDefinition {
         return "geckolib".equals(assetSource);
     }
 
+    /** Valid definitions remain craftable even when the destination's placement budget is lower. */
+    public boolean exceedsPlacementBoneLimit() {
+        return bones.size() > CustomDeviceServerConfig.placementBoneLimit(isGeckoAsset());
+    }
+
+    private static boolean oversizedJson(String json) {
+        return json.length() > MAX_JSON_LENGTH || (json.length() > MAX_JSON_LENGTH / 3
+                && json.getBytes(StandardCharsets.UTF_8).length > MAX_JSON_LENGTH);
+    }
+
     public Bone addFirepoint() {
-        if (firepointCount >= MAX_BONES) {
+        if (firepointCount >= MAX_EMITTERS) {
             throw new IllegalArgumentException("Too many firepoint bone groups");
         }
         String parent = "turret".equals(deviceType) ? "long_cannon" : "root";
@@ -216,6 +292,9 @@ public final class CustomDeviceDefinition {
         deviceType = normalize(deviceType).toLowerCase(java.util.Locale.ROOT);
         id = normalize(id);
         name = normalize(name);
+        placementOriginBone = "decoration".equals(deviceType) ? normalize(placementOriginBone) : "";
+        description = normalize(description).replaceAll("[\\r\\n\\t]+", " ");
+        if (description.length() > MAX_DESCRIPTION_LENGTH) throw new IllegalArgumentException("Component description is too long");
         if (crafting == null) crafting = new CustomCraftingSpec();
         crafting.normalizeAndValidate();
         hudShortName = sanitizeHudShortName(hudShortName);
@@ -236,7 +315,15 @@ public final class CustomDeviceDefinition {
         boolean animatedWeapon = "turret".equals(deviceType) || "weapon".equals(deviceType);
         fireAnimation = animatedWeapon ? CustomTurretAnimationResources.normalizeRelativeAnimationPath(fireAnimation) : "";
         fireAnimationName = animatedWeapon ? normalize(fireAnimationName) : "";
+        fireSound = animatedWeapon ? CustomSoundResources.normalize(fireSound) : "";
+        workSound = "thruster".equals(deviceType) ? CustomSoundResources.normalize(workSound) : "";
         weaponType = normalize(weaponType).toLowerCase(java.util.Locale.ROOT);
+        if (isMining()) {
+            if ("mining_turret".equals(weaponType) && "turret".equals(deviceType)) turretType = "heavyturret";
+            else if (!"mining_weapon".equals(weaponType) || !"weapon".equals(deviceType))
+                throw new IllegalArgumentException("Mining type must match device");
+            if (fortuneLevel < 0 || fortuneLevel > 255) throw new IllegalArgumentException("Fortune must be 0-255");
+        }
         ammoItemId = normalize(ammoItemId).toLowerCase(java.util.Locale.ROOT);
         thrusterFuel = normalize(thrusterFuel).toLowerCase(java.util.Locale.ROOT);
         if (!DEVICE_TYPES.contains(deviceType)) {
@@ -293,12 +380,15 @@ public final class CustomDeviceDefinition {
             throw new IllegalArgumentException("Custom projectile lifetime must be 1-72000 ticks");
         }
         validateFiniteRange(projectileSpeedBlocksPerSecond, 0.01F, 20_000.0F, "projectile speed");
+        if (!Double.isFinite(projectilePenetrationSeconds) || projectilePenetrationSeconds < 0
+                || !Double.isFinite(projectilePenetrationSeconds * projectileSpeedBlocksPerSecond))
+            throw new IllegalArgumentException("Projectile penetration seconds must be finite and nonnegative");
         if (firepointIntervalTicks < 1 || firepointIntervalTicks > 72_000) {
             throw new IllegalArgumentException("Custom firepoint interval must be 1-72000 ticks");
         }
         validateThrusterProperties();
-        if (bones == null || bones.isEmpty() || bones.size() > MAX_BONES) {
-            throw new IllegalArgumentException("A custom device needs 1-" + MAX_BONES + " bones");
+        if (bones == null || bones.isEmpty()) {
+            throw new IllegalArgumentException("A custom device needs at least one bone");
         }
 
         Map<String, Bone> byId = new HashMap<>();
@@ -314,6 +404,7 @@ public final class CustomDeviceDefinition {
                 throw new IllegalArgumentException("Duplicate bone id: " + bone.id);
             }
         }
+        if (!placementOriginBone.isEmpty() && !byId.containsKey(placementOriginBone)) placementOriginBone = "";
         for (Bone bone : bones) {
             if (!bone.parent.isEmpty() && !byId.containsKey(bone.parent)) {
                 throw new IllegalArgumentException("Missing parent bone: " + bone.parent);
@@ -341,6 +432,7 @@ public final class CustomDeviceDefinition {
         }
         validateFirepoints(byId);
         validateThrusterPoints(byId);
+        CustomComponentIdentity.normalize(this);
     }
 
     public static boolean isRequiredBoneGroup(String boneId) {
@@ -380,7 +472,7 @@ public final class CustomDeviceDefinition {
             }
             return;
         }
-        if (firepointCount < 0 || firepointCount > MAX_BONES) {
+        if (firepointCount < 0 || firepointCount > MAX_EMITTERS) {
             throw new IllegalArgumentException("Custom weapon/turret firepoint count is out of range");
         }
         int observed = 0;
@@ -416,7 +508,7 @@ public final class CustomDeviceDefinition {
         if (required && count < 1) {
             throw new IllegalArgumentException("Custom thrusters need at least one " + prefix + " group");
         }
-        if (count < 0 || count > MAX_BONES) {
+        if (count < 0 || count > MAX_EMITTERS) {
             throw new IllegalArgumentException("Invalid custom " + prefix + " count");
         }
         int observed = 0;
@@ -501,6 +593,8 @@ public final class CustomDeviceDefinition {
         public float[] pivot = vector(0.0F, 0.0F, 0.0F);
         public float[] rotation = vector(0.0F, 0.0F, 0.0F);
         public float[] scale = vector(1.0F, 1.0F, 1.0F);
+        // Native pivot edits are portable overrides; original external geometry is left untouched.
+        public boolean nativePivotOverride;
         public CustomFxConfig pointFx = new CustomFxConfig();
 
         public static Bone root(String id) {

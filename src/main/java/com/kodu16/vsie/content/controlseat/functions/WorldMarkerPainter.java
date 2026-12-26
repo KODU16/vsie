@@ -46,11 +46,11 @@ public class WorldMarkerPainter {
     private static final String UNNAMED_SUBLEVEL = "[Unnamed Sublevel]";
 
     private static final int TEXT_COLOR = 0xFFFFFFFF;
+    private static final int WRECK_COLOR = com.kodu16.vsie.foundation.EnemyWreckState.COLOR;
     private static final ResourceLocation TARGET_FRAME_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame.png");
     private static final ResourceLocation TARGET_FRAME_ENEMY_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame_enemy.png");
     private static final ResourceLocation TARGET_FRAME_ENEMY_LOCKED_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame_enemy_locked.png");
     private static final ResourceLocation TARGET_FRAME_ALLY_TEXTURE = ResourceLocation.fromNamespaceAndPath(vsie.ID, "textures/item/target_frame_ally.png");
-    private static final int MAX_MARKER_DISTANCE = 1024;
 
     public static Map<String, Object> shipsData = new HashMap<>();
     public static String enemy = "";
@@ -60,11 +60,23 @@ public class WorldMarkerPainter {
     private static OffscreenMarker offscreenMarker;
     private static List<ScreenMarker> screenMarkers = List.of();
     private static ClientLevel markerWorld;
+    @SubscribeEvent
+    public static void disconnect(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        // Clear projected markers and old map references before another world can reuse them.
+        shipsData = new HashMap<>();
+        screenMarkers = List.of();
+        offscreenMarker = null;
+        markerWorld = null;
+        playerpos = null;
+        lockedenemyslug = "";
+        enemy = "";
+        ally = "";
+    }
 
     private record ScreenMarker(Map<String, Object> attr, HudProjection.Point point, double distance) { }
 
     private record OffscreenMarker(ClientLevel level, String slug, TargetIndicatorLayout.Placement placement,
-                                   Vector3f viewDirection, List<Component> rows) { }
+                                   Vector3f viewDirection, List<Component> rows, boolean wreck) { }
 
     @SubscribeEvent
     public static void onRenderOffscreenTarget(RenderGuiLayerEvent.Post event) {
@@ -88,7 +100,7 @@ public class WorldMarkerPainter {
         }
         if (marker != null && marker.level() == mc.level
                 && marker.slug().equals(ClientDataManager.getClientData(player).lockedenemyslug))
-            OffscreenTargetRenderer.render(event.getGuiGraphics(), marker.placement(), marker.viewDirection(), marker.rows());
+            OffscreenTargetRenderer.render(event.getGuiGraphics(), marker.placement(), marker.viewDirection(), marker.rows(), marker.wreck());
     }
 
 
@@ -129,9 +141,10 @@ public class WorldMarkerPainter {
                     mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
             if (placement != null) {
                 List<Component> rows = new ArrayList<>();
-                rows.add(Component.literal("TGT").withStyle(ChatFormatting.RED));
+                rows.add(targetTag(marker.attr()));
                 rows.addAll(markerLabelRows(marker.attr(), playerpos.distanceTo(marker.renderedCenter()), true));
-                offscreenMarker = new OffscreenMarker(mc.level, lockedenemyslug, placement, viewDirection, rows);
+                offscreenMarker = new OffscreenMarker(mc.level, lockedenemyslug, placement, viewDirection, rows,
+                        com.kodu16.vsie.foundation.EnemyWreckState.isWreck(marker.attr()));
             }
             break;
         }
@@ -167,17 +180,35 @@ public class WorldMarkerPainter {
                 // Font batches may clear blending; establish it for each transparent frame texture.
                 com.mojang.blaze3d.systems.RenderSystem.enableBlend();
                 com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
-                graphics.blit(markerTexture(getPriority(enemy, ally, slug), locked), -8, -8, 0, 0, 16, 16, 16, 16);
+                if (com.kodu16.vsie.foundation.EnemyWreckState.isWreck(attr)) drawWreckFrame(graphics, locked);
+                else graphics.blit(markerTexture(getPriority(enemy, ally, slug), locked), -8, -8, 0, 0, 16, 16, 16, 16);
             } finally {
                 pose.popPose();
             }
             float textScale = scale * 0.003f;
             pose.scale(textScale, textScale, 1);
-            if (locked) drawMarkerLabel(graphics, Component.literal("TGT").withStyle(ChatFormatting.RED), 6);
+            if (locked) drawMarkerLabel(graphics, targetTag(attr), 6);
             var rows = markerLabelRows(attr, marker.distance(), false);
             for (int row = 0; row < rows.size(); row++) drawMarkerLabel(graphics, rows.get(row), 18 + row * 12);
         } finally {
             pose.popPose();
+        }
+    }
+
+    private static Component targetTag(Map<String, Object> attributes) {
+        return com.kodu16.vsie.foundation.EnemyWreckState.isWreck(attributes)
+                ? Component.literal("TGT").withStyle(style -> style.withColor(WRECK_COLOR & 0xFFFFFF))
+                : Component.literal("TGT").withStyle(ChatFormatting.RED);
+    }
+
+    private static void drawWreckFrame(GuiGraphics graphics, boolean locked) {
+        // Use the existing frame footprint with neutral corner brackets, including a longer locked frame.
+        int arm = locked ? 6 : 4;
+        for (int sideX = 0; sideX < 2; sideX++) for (int sideY = 0; sideY < 2; sideY++) {
+            int x = sideX == 0 ? -8 : 7;
+            int y = sideY == 0 ? -8 : 7;
+            graphics.fill(sideX == 0 ? x : x - arm + 1, y, sideX == 0 ? x + arm : x + 1, y + 1, WRECK_COLOR);
+            graphics.fill(x, sideY == 0 ? y : y - arm + 1, x + 1, sideY == 0 ? y + arm : y + 1, WRECK_COLOR);
         }
     }
 
@@ -197,7 +228,7 @@ public class WorldMarkerPainter {
         if (spawnerLabel != null) {
             var labels = spawnerLabel.lines(distance, rawSlug);
             for (int row = 0; row < labels.size(); row++)
-                rows.add(Component.literal(labels.get(row)).withStyle(row == 0 ? ChatFormatting.WHITE : nameColor));
+                rows.add(Component.literal(labels.get(row)).withStyle(labels.get(row).endsWith(" m") ? ChatFormatting.WHITE : nameColor));
         } else {
             int index = toInt(attr.get("targetIndex"));
             String name = (index > 0 ? "[" + index + "] " : "") + displayName(rawSlug);
@@ -213,6 +244,9 @@ public class WorldMarkerPainter {
                         distance, toDouble(attr.get("speed")))).withStyle(ChatFormatting.WHITE));
             }
         }
+        // Wreck distance, model, name and speed all share the same readable light-gray presentation.
+        if (com.kodu16.vsie.foundation.EnemyWreckState.isWreck(attr))
+            rows.replaceAll(row -> row.copy().withStyle(style -> style.withColor(WRECK_COLOR & 0xFFFFFF)));
         return rows;
     }
 
@@ -324,13 +358,9 @@ public class WorldMarkerPainter {
         }
 
         var container = SubLevelContainer.getContainer(level);
-        if (container == null) {
-            return Collections.emptyList();
-        }
-
         UUID ownSubLevelId = getMountedSubLevelId(level);
-        List<RenderedShipMarker> renderedMarkers = new ArrayList<>();
-        for (ClientSubLevel subLevel : container.getAllSubLevels()) {
+        Map<String, org.joml.Vector3d> renderedCenters = new HashMap<>();
+        if (container != null) for (ClientSubLevel subLevel : container.getAllSubLevels()) {
             if (subLevel == null || subLevel.isRemoved()) {
                 continue;
             }
@@ -340,32 +370,19 @@ public class WorldMarkerPainter {
                 continue;
             }
 
-            UUID subLevelId = subLevel.getUniqueId();
-            if (ownSubLevelId != null && ownSubLevelId.equals(subLevelId)) {
-                continue;
-            }
-
             Vec3 renderedCenter = resolveRenderedSubLevelCenter(subLevel);
             if (renderedCenter == null) {
                 continue;
             }
-            if (renderedCenter.distanceToSqr(playerpos) > (double) MAX_MARKER_DISTANCE * MAX_MARKER_DISTANCE) {
-                continue;
-            }
-
-            renderedMarkers.add(new RenderedShipMarker(markerAttributes(entryKey), renderedCenter));
+            renderedCenters.put(entryKey, new org.joml.Vector3d(renderedCenter.x, renderedCenter.y, renderedCenter.z));
+        }
+        List<RenderedShipMarker> renderedMarkers = new ArrayList<>();
+        for (var contact : ShipRadarContacts.resolve(shipsData, renderedCenters,
+                ownSubLevelId == null ? null : ownSubLevelId.toString(), level.dimension().location().toString())) {
+            var center = contact.center();
+            renderedMarkers.add(new RenderedShipMarker(contact.attributes(), new Vec3(center.x, center.y, center.z)));
         }
         return renderedMarkers;
-    }
-
-    private static Map<String, Object> markerAttributes(String entryKey) {
-        Object rawAttr = shipsData.get(entryKey);
-        if (rawAttr instanceof Map<?, ?> rawMap) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> attr = (Map<String, Object>) rawMap;
-            return attr;
-        }
-        return Collections.emptyMap();
     }
 
     // Shared by transient mass labels so every ship annotation follows the same interpolated bounding-box center.

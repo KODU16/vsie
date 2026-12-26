@@ -14,11 +14,10 @@ import net.neoforged.neoforge.common.NeoForge;
 
 /** Optional Spawner event integration; no Spawner classes are required when the mod is absent. */
 public final class SpawnerDestructionCompat {
-    private static final String DESTROYED_TAG = "sablespawner:destroyed";
     private SpawnerDestructionCompat() {}
 
     public static boolean isDestroyed(ServerSubLevel ship) {
-        return ship.getUserDataTag() != null && ship.getUserDataTag().getBoolean(DESTROYED_TAG);
+        return com.kodu16.vsie.foundation.EnemyWreckState.isWreck(ship.getUserDataTag());
     }
 
     public static void setup(FMLCommonSetupEvent event) {
@@ -38,19 +37,25 @@ public final class SpawnerDestructionCompat {
     private static <T extends Event> void listen(Class<T> type, Method getShip) {
         NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, type, event -> {
             try {
-                disableCores((ServerSubLevel) getShip.invoke(event));
+                var ship = (ServerSubLevel) getShip.invoke(event);
+                com.kodu16.vsie.foundation.EnemyWreckState.mark(ship);
+                com.kodu16.vsie.network.fx.EnemyDestructionS2CPacket.send(ship);
             } catch (ReflectiveOperationException exception) {
                 throw new IllegalStateException("Unable to read Spawner ship destruction event", exception);
             }
         });
     }
 
-    private static void disableCores(ServerSubLevel ship) {
+    public static void retireShip(ServerSubLevel ship) {
         // Plot chunks can contain multiple cores; stop every core belonging to this exact ship.
         for (var holder : ship.getPlot().getLoadedChunks()) {
             var chunk = holder.getChunk();
             if (chunk == null) continue;
             for (var block : List.copyOf(chunk.getBlockEntities().values())) {
+                // Surviving engines must receive an explicit emission stop even when their controller block is gone.
+                if (block instanceof com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterBlockEntity thruster
+                        && ship == ServerShipUtils.getSubLevelAtBlockPos(ship.getLevel(), thruster.getBlockPos()))
+                    thruster.markEnemyWreck();
                 if (block instanceof EnemyCoreBlockEntity core
                         && ship == ServerShipUtils.getSubLevelAtBlockPos(ship.getLevel(), core.getBlockPos()))
                     core.markSpawnerDestroyed();

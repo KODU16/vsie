@@ -1,5 +1,9 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
+import com.kodu16.vsie.config.CombatDamage;
+
+import com.kodu16.vsie.utility.NbtUtf8;
+
 import com.kodu16.vsie.content.weapon.AbstractWeaponBlockEntity;
 import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.network.fx.FxPositionS2CPacket;
@@ -37,7 +41,6 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     private double[] laserDistances = new double[]{0.0D};
     private int pendingVolleyIndex;
     private int pendingVolleyDelay;
-    private int fireAnimationSequence, observedFireAnimationSequence;
 
     public CustomWeaponBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
         super(typeIn, pos, state);
@@ -55,6 +58,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
             throw new IllegalArgumentException("Custom weapon block requires a weapon definition");
         }
         definition = parsed;
+        if (definition.isMining()) expandMiningStorage();
         definitionJson = parsed.toJson();
         sampledFirepoints.keySet().removeIf(index -> index > definition.firepointCount);
         sampledFirepointDirections.keySet().removeIf(index -> index > definition.firepointCount);
@@ -68,6 +72,9 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     @Override
     public void tick() {
         super.tick();
+        // Restore blueprint audio without waiting for the component to enter the camera frustum.
+        if (level != null && level.isClientSide && !definition.fireSound.isBlank())
+            com.kodu16.vsie.integration.blueprint.BlueprintAssetsClient.ensure(getBlockPos(), definition);
         if (level == null || level.isClientSide) {
             return;
         }
@@ -85,7 +92,14 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
 
     @Override
     public float getmaxrange() {
-        return 512.0F;
+        // Projectile definitions keep their established range; energy rays share the weapon limit.
+        return isEnergyWeapon() ? ENERGY_WEAPON_RANGE : 512.0F;
+    }
+
+    private int effectiveVolleyInterval() {
+        var seat=automaticOwner();
+        return seat != null && !isEnergyWeapon()
+                ? seat.scaledWeaponInterval(definition.firepointIntervalTicks) : definition.firepointIntervalTicks;
     }
 
     @Override
@@ -99,9 +113,28 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         return (isEnergyWeapon() || pendingVolleyIndex == 0) && super.isFireCooldownReady();
     }
 
+    private final MiningOutput miningOutput = new MiningOutput();
+
+    public net.neoforged.neoforge.items.IItemHandler logisticsHandler() {
+        return definition.isMining() ? MiningOutput.extractionOnly(this) : getItemHandler();
+    }
+
+    // Expose the persisted output slots, but never use the contents as ammunition.
+    @Override public boolean hasAmmoInventorySlots() {
+        return definition.isMining() || super.hasAmmoInventorySlots();
+    }
+
+    @Override protected boolean hasAmmoReady() {
+        return definition.isMining() ? miningOutput.ready(this) : super.hasAmmoReady();
+    }
+
+    @Override protected boolean consumeAmmoForShot() {
+        return definition.isMining() ? miningOutput.ready(this) : super.consumeAmmoForShot();
+    }
+
     @Override
     public boolean isEnergyWeapon() {
-        return "energy".equals(definition.weaponType);
+        return definition.usesBeam();
     }
 
     @Override
@@ -122,6 +155,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
+        if (definition.isMining() && (automaticOwner() != null || !hasAmmoReady())) return;
         if (isEnergyWeapon()) {
             fireEnergyBeams(serverLevel);
             queueFireAnimation();
@@ -130,15 +164,44 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         }
     }
 
+    @Override public boolean supportsBlockDestructionToggle() {
+        return !definition.isMining() && super.supportsBlockDestructionToggle();
+    }
+
+    @Override public boolean needtofire() {
+        return (!definition.isMining() || automaticOwner() == null && hasAmmoReady()) && super.needtofire();
+    }
+
+    @Override protected void setFiringState(boolean firing) {
+        if (!firing && definition.isMining()) java.util.Arrays.fill(laserDistances, 0.0D);
+        super.setFiringState(firing);
+    }
+
+    @Override protected CombatDamage beamProfile() { return CombatDamage.custom(definition); }
+
+    private void applyBeam(ServerLevel world) {
+        // Resolve each muzzle before the next ray overwrites the hit coordinates.
+        if (hitBeamEntity(world) || !hasRaycastHit()) return;
+        var profile = beamProfile();
+        if (definition.isMining()) {
+            profile.area(world,getRaycastHitBlockPos(),0,p -> miningOutput.mine(world,p,definition.fortuneLevel,this));
+        } else {
+            if (breaksBlocksEnabled()) profile.area(world,getRaycastHitBlockPos(),0,p -> breakWeaponTargetBlockAsMined(world,p));
+            profile.blast(world,null,getTargetpos(),0);
+        }
+    }
+
     private void fireEnergyBeams(ServerLevel serverLevel) {
         if (resolveFirepointWorld(1) == null) {
             performRaycast(serverLevel);
+            applyBeam(serverLevel);
+            // The legacy raycast fallback has no sampled muzzle callback.
+            var ship = ServerShipUtils.getSubLevelAtBlockPos(serverLevel, getBlockPos());
+            CustomSoundResources.fire(serverLevel, definition.fireSound, ServerShipUtils.getBlockCenterWorld(ship, getBlockPos()));
         } else {
             fireFromSampledFirepoints(serverLevel);
         }
-        if (hasRaycastHit() && breaksBlocksEnabled()) {
-            breakWeaponTargetBlockAsMined(serverLevel, getRaycastHitBlockPos());
-        }
+
     }
 
     public void setFirePoint(int index, Vector3d firepoint) {
@@ -172,13 +235,15 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         // Zero authored points use a single emitter at the model origin.
         for (int index = 1; index <= definition.effectiveFirepointCount(); index++) {
             Vec3 firepoint = resolveFirepointWorld(index);
-            if (firepoint == null) {
+            if (firepoint == null || definition.isMining() && !hasAmmoReady()) {
                 laserDistances[index - 1] = 0.0D;
                 continue;
             }
             playPointFx(index, firepoint);
-            performRaycastFrom(serverLevel, firepoint, direction, getmaxrange());
+            performRaycastFrom(serverLevel, firepoint, direction, getAutomaticWeaponRange());
             laserDistances[index - 1] = getRaycastDistance();
+            // Consume the current hit before the next muzzle overwrites it.
+            applyBeam(serverLevel);
         }
     }
 
@@ -190,11 +255,13 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         queueFireAnimation();
         if (definition.firepointCount > 1) {
             pendingVolleyIndex = 2;
-            pendingVolleyDelay = definition.firepointIntervalTicks;
+            pendingVolleyDelay = effectiveVolleyInterval();
         }
     }
 
     private void tickPendingProjectileVolley() {
+        // A delayed burst must not outlive the linked control seat power state.
+        if (!hasControlSeatPower()) { clearPendingVolley(); return; }
         if (isEnergyWeapon() || pendingVolleyIndex == 0) {
             return;
         }
@@ -210,7 +277,7 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         if (pendingVolleyIndex > definition.effectiveFirepointCount()) {
             clearPendingVolley();
         } else {
-            pendingVolleyDelay = definition.firepointIntervalTicks;
+            pendingVolleyDelay = effectiveVolleyInterval();
         }
     }
 
@@ -237,6 +304,8 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     }
 
     private void playPointFx(int firepointIndex, Vec3 firepoint) {
+        // Every actual muzzle discharge emits audio independently of optional Photon FX.
+        CustomSoundResources.fire(level, definition.fireSound, firepoint);
         CustomDeviceDefinition.Bone bone = definition.findBone("firepoint" + firepointIndex);
         if (bone == null || !bone.pointFx.isEnabled()) {
             return;
@@ -319,35 +388,21 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
         return "custom_weapon";
     }
 
-    /** Sync one firing pulse per volley using the existing block entity update. */
     private void queueFireAnimation() {
-        if (definition.fireAnimation.isBlank()) return;
-        fireAnimationSequence++;
-        setChanged(); sendData();
+        // One GeckoLib trigger per successful volley, never replay a saved pulse on load.
+        if (!definition.fireAnimation.isBlank()) triggerAnim("custom_fire", "shoot");
+        setChanged();
+        sendData();
     }
 
     @Override public void registerControllers(software.bernie.geckolib.animation.AnimatableManager.ControllerRegistrar controllers) {
-        controllers.add(new software.bernie.geckolib.animation.AnimationController<>(this, "custom_fire", 0, state -> {
-            if (definition.fireAnimation.isBlank()) return software.bernie.geckolib.animation.PlayState.STOP;
-            if (observedFireAnimationSequence != fireAnimationSequence) {
-                observedFireAnimationSequence = fireAnimationSequence;
-                // Successive shots restart the selected clip even when its name is unchanged.
-                state.getController().forceAnimationReset();
-                // Native loop/hold flags cannot turn a single firing pulse into endless playback.
-                state.setAnimation(software.bernie.geckolib.animation.RawAnimation.begin().then(definition.fireAnimationName,
-                        software.bernie.geckolib.animation.Animation.LoopType.PLAY_ONCE));
-                return software.bernie.geckolib.animation.PlayState.CONTINUE;
-            }
-            return state.getController().getCurrentRawAnimation() == null || state.getController().hasAnimationFinished()
-                    ? software.bernie.geckolib.animation.PlayState.STOP : software.bernie.geckolib.animation.PlayState.CONTINUE;
-        }));
+        controllers.add(new CustomFireController<>(this));
     }
 
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
-        tag.putString(DEFINITION_TAG, definitionJson);
-        tag.putInt("CustomFireAnimationSequence", fireAnimationSequence);
+        NbtUtf8.put(tag, DEFINITION_TAG, definitionJson);
         ensureLaserDistanceSize();
         for (int index = 0; index < laserDistances.length; index++) {
             tag.putDouble(LASER_DISTANCE_PREFIX + (index + 1), laserDistances[index]);
@@ -357,10 +412,9 @@ public final class CustomWeaponBlockEntity extends AbstractWeaponBlockEntity imp
     @Override
     protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
-        fireAnimationSequence = tag.getInt("CustomFireAnimationSequence");
         if (tag.contains(DEFINITION_TAG)) {
             try {
-                setDefinitionJson(tag.getString(DEFINITION_TAG));
+                setDefinitionJson(NbtUtf8.get(tag, DEFINITION_TAG));
             } catch (IllegalArgumentException ignored) {
                 // Invalid migrated data leaves the safe fallback custom weapon definition loaded.
             }

@@ -11,6 +11,10 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 public final class OptionalCbcMixinPlugin implements IMixinConfigPlugin {
     @Override public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
+        if (name.startsWith("DeepSpace")) {
+            var mods = FMLLoader.getLoadingModList();
+            return mods != null && mods.getModFileById("deepspace") != null;
+        }
         if (!name.startsWith("Cbc") && !name.equals("EnemyCbcProjectileLaunchMixin")) return true;
         var mods = FMLLoader.getLoadingModList();
         return mods != null && mods.getModFileById("createbigcannons") != null;

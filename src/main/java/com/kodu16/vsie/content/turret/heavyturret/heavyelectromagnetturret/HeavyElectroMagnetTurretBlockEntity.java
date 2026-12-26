@@ -40,7 +40,7 @@ import java.util.List;
 public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBlockEntity {
     private static final double SIDE_FIREPOINT_OFFSET = 2.2D;
     private static final double PROJECTILE_MUZZLE_FORWARD_OFFSET = 0.35D;
-    private static final int TURRET_BULLET_MAX_LIFETIME_TICKS = 20 * 15;
+    private static final int TURRET_BULLET_MAX_LIFETIME_TICKS = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_LIFETIME;
     private static final int MUZZLE_SMOKE_PARTICLE_COUNT = 24;
     private static final double MUZZLE_SMOKE_VISIBLE_DISTANCE = 220.0D;
     private static final double MUZZLE_SMOKE_BASE_SPEED = 0.55D;
@@ -61,6 +61,7 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
     // Store barrel order only; world-space muzzle positions change as the containing ship moves.
     private final double[] pendingSideOffsets = new double[SALVO_SHOT_COUNT];
     private int pendingShotIndex = SALVO_SHOT_COUNT;
+    private boolean enemySalvo;
     private int pendingShotDelay = 0;
 
     public HeavyElectroMagnetTurretBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
@@ -133,7 +134,12 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
 
     @Override
     public void shootentity() {
+        if (isEnemyControlled()) queueSalvoAtTarget(getHeavyTurretTargetPos());
+    }
 
+    @Override
+    protected boolean canShootCurrentTarget() {
+        return !hasPendingSalvo() && super.canShootCurrentTarget();
     }
 
     @Override
@@ -195,6 +201,7 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
         pendingSideOffsets[0] = reverseOrder ? SIDE_FIREPOINT_OFFSET : -SIDE_FIREPOINT_OFFSET;
         pendingSideOffsets[1] = 0;
         pendingSideOffsets[2] = -pendingSideOffsets[0];
+        enemySalvo = isEnemyControlled();
         pendingShotIndex = 0;
         pendingShotDelay = 0;
     }
@@ -245,7 +252,13 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
     }
 
     private void tickPendingSalvo() {
+        // Cancel queued barrels as soon as the linked seat can no longer power this turret.
         if (pendingShotIndex >= SALVO_SHOT_COUNT) {
+            return;
+        }
+        // Preserve the owning controller and live firing permission across the salvo.
+        if (!permitsPendingEnemyShot(enemySalvo) || !enemySalvo && !hasControlSeatPower()) {
+            clearPendingSalvo();
             return;
         }
         if (pendingShotDelay > 0) {
@@ -262,6 +275,7 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
         fireDirection = fireDirection.normalize();
         Vec3 firepoint = currentworldpos.add(fireDirection.scale(getcannonlength()))
                 .add(getSideFirepointDirection(fireDirection).scale(pendingSideOffsets[pendingShotIndex]));
+        if (enemySalvo && !hasClearEnemyMuzzle(firepoint)) { clearPendingSalvo(); return; }
         if (!spawnHeavyElectroMagnetBullet(firepoint, fireDirection)) {
             clearPendingSalvo();
             return;
@@ -275,10 +289,17 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
         spawnBarrelMuzzleSmoke(firepoint, fireDirection);
         shakeScreenAtFirepoint(firepoint);
         pendingShotIndex++;
-        pendingShotDelay = SALVO_INTERVAL_TICKS;
+        pendingShotDelay = effectiveSalvoInterval();
         if (pendingShotIndex >= SALVO_SHOT_COUNT) {
             clearPendingSalvo();
         }
+    }
+
+    private int effectiveSalvoInterval() {
+        var automatic=com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(
+                this,getLinkedControlSeatPos(),3);
+        return automatic != null && !isEnergyTurret()
+                ? automatic.scaledWeaponInterval(SALVO_INTERVAL_TICKS) : SALVO_INTERVAL_TICKS;
     }
 
     private boolean spawnHeavyElectroMagnetBullet(Vec3 firepoint, Vec3 direction) {
@@ -290,10 +311,14 @@ public class HeavyElectroMagnetTurretBlockEntity extends AbstractHeavyTurretBloc
         Vec3 normalizedDirection = direction.normalize();
         // Function: projectile velocity and muzzle smoke both use the same barrel-aligned axis for this salvo.
         HeavyElectroMagnetBulletEntity bullet = new HeavyElectroMagnetBulletEntity(vsieEntities.HEAVY_ELECTROMAGNETIC_BULLET.get(), level);
+        var automatic=com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(
+                this,getLinkedControlSeatPos(),3);
+        if (automatic != null && !isEnergyTurret()) bullet.setWeaponStrength(automatic.weaponStrength());
         // Function: spawn just in front of the muzzle so unaligned manual fire cannot immediately collide with the turret body.
         bullet.setPos(firepoint.add(normalizedDirection.scale(PROJECTILE_MUZZLE_FORWARD_OFFSET)));
         // Function: heavy-turret misses use the shared fifteen-second projectile lifetime.
-        bullet.configureMaxLifeTimeTicks(TURRET_BULLET_MAX_LIFETIME_TICKS);
+        bullet.configureMaxLifeTimeTicks(Math.max(1,(int)Math.ceil(TURRET_BULLET_MAX_LIFETIME_TICKS
+                *(automatic == null || isEnergyTurret() ? 1.0D : automatic.weaponStrength()))));
         bullet.configureLifetimeExpireExplosion(false);
         bullet.setLaunchSubLevel(ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos()));
         bullet.setPreciseLaunchVelocity(normalizedDirection);

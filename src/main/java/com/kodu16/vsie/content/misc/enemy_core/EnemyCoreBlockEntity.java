@@ -60,6 +60,8 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     private final Map<BlockPos, String> diagnosticWeaponStates = new HashMap<>();
     private @Nullable ServerSubLevel diagnosticShip;
     private @Nullable TargetMotion diagnosticTargetMotion;
+    private @Nullable UUID spawnerCombatTarget;
+    private @Nullable UUID spawnerCombatShip;
     private @Nullable EnemyCollisionAvoidance.Obstacle diagnosticObstacle;
     private String diagnosticMovement = "UNINITIALIZED";
     private String diagnosticReason = "INITIAL_TICK";
@@ -93,7 +95,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                         && worldPosition.equals(cannon.getLinkedEnemyCorePos())) cannon.stopBurst();
             for (var pos : getLinkedEnemyThrusterPositionsInOrder())
                 if (serverLevel.getBlockEntity(pos) instanceof EnemyThrusterBlockEntity thruster
-                        && worldPosition.equals(thruster.getLinkedEnemyCorePos())) thruster.setVisualActive(false);
+                        && worldPosition.equals(thruster.getLinkedEnemyCorePos())) thruster.markEnemyWreck();
             serverLevel.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);
         }
         activeEnemyThrusters.clear();
@@ -104,7 +106,8 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     public static final int MAX_PATTERN_LENGTH = 64;
     public static final double MIN_ORBIT_RADIUS = 8.0D;
     public static final double MAX_ORBIT_RADIUS = Double.MAX_VALUE;
-    public static final double MIN_ORBIT_SPEED = 0.1D;
+    // Preserve the old minimum after the same km/h conversion, including repeated save/load cycles.
+    public static final double MIN_ORBIT_SPEED = 0.1D / 3.6D;
     public static final double MAX_ORBIT_SPEED = Double.MAX_VALUE;
     public static final double MIN_MAX_ACCELERATION = 0.1D;
     public static final double MAX_MAX_ACCELERATION = Double.MAX_VALUE;
@@ -145,11 +148,16 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     private static final double EPSILON = 1.0E-8D;
 
     private double orbitRadius = 64.0D;
-    private double normalSpeed = 8.0D;
-    private double maxSpeed = 8.0D;
+    private boolean largeShipMode;
+    private static final double LARGE_SHIP_CRUISE_PITCH = Math.toRadians(8);
+    private static final double LARGE_SHIP_COMBAT_PITCH = Math.toRadians(16);
+    private double normalSpeed = 8.0D / 3.6D;
+    private double maxSpeed = 8.0D / 3.6D;
     private double guidanceSpeedLimit = 8.0D;
     private boolean pursuing;
     private double maxAcceleration = DEFAULT_MAX_ACCELERATION;
+    private int xirAccelerationRevision;
+    private boolean xirAccelerationChecked;
     // Configured design count is persistent; damage or unlinking must never lower its denominator.
     private int maxEnemyThrusters = 1;
     private final List<EnemyThrusterBlockEntity> activeEnemyThrusters = new ArrayList<>();
@@ -198,6 +206,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     private @Nullable EnemyAttackRun attackRun;
     private boolean collisionAvoidanceActive;
     private boolean attackVolleyStarted;
+    private final java.util.Set<BlockPos> committedAutocannons = new java.util.HashSet<>();
     private double attackAimBlend;
     private final Random orbitRandom;
 
@@ -247,6 +256,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
             return;
         }
 
+        upgradeFleetAcceleration(ownShip);
         diagnosticShip = ownShip;
         // Do not scan, force-load, recharge, avoid collisions or compensate gravity after destruction.
         if (spawnerDestroyed || com.kodu16.vsie.integration.spawner.SpawnerDestructionCompat.isDestroyed(ownShip)) {
@@ -260,6 +270,14 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         refreshEnemyThrusters(serverLevel, ownShip);
         // Retain the current host continuously, including after plot splits and dimension transfers.
         ControllerSubLevelPolicy.ensureForceLoaded(ownShip);
+        var planetFacing=getBlockState().getValue(HorizontalDirectionalBlock.FACING);
+        if (com.kodu16.vsie.integration.deepspace.PlanetExclusion.enforce(ownShip,
+                new Vector3d(planetFacing.getStepX(),0,planetFacing.getStepZ()))) {
+            resetAttackState();
+            diagnosticMovement="PLANET_ESCAPE";
+            diagnosticReason="PLANET_100_BLOCK_EXCLUSION";
+            return;
+        }
         // Regen and deadlines advance once per server tick, even when no target can be found.
         EnemySkill previousSkill = skillRuntime.active();
         double previousEnergy = skillRuntime.energy();
@@ -331,23 +349,40 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     }
 
     private void publishMassChange(ServerLevel serverLevel, ServerSubLevel ship) {
-        var massData = ship.getMassTracker();
-        if (massData == null || massData.isInvalid()) { massChanges.reset(); return; }
-        double delta = massChanges.sample(ship.getUniqueId(), massData.getMass());
-        if (delta == 0) return;
-        Vec3 center = ServerShipUtils.getStructureCenterWorld(ship);
-        if (center == null) return;
-        var packet = new com.kodu16.vsie.network.misc.EnemyMassChangeS2CPacket(serverLevel.dimension().location(),
-                ship.getUniqueId(), worldPosition, serverLevel.getGameTime(), delta, center);
-        // Use world coordinates for range checks: Sable's plot coordinates are unrelated to player distance.
-        for (var player : serverLevel.players()) if (player.position().distanceToSqr(center) <= 1024.0 * 1024.0)
-            com.kodu16.vsie.registries.ModNetworking.sendToPlayer(packet, player);
+        EnemyMassChangeBroadcast.watch(serverLevel, ship, worldPosition);
     }
 
     private void updateTarget(ServerLevel level, ServerSubLevel ownShip) {
         // Empty searches share the same cadence; never walk the whole dimension every tick.
         if (targetScanCooldown-- > 0) return;
         targetScanCooldown = TARGET_SCAN_INTERVAL_TICKS;
+        ServerPlayer owner = com.kodu16.vsie.integration.spawner.SpawnerEnemyTarget.find(level, ownShip);
+        spawnerCombatTarget = owner == null ? null : owner.getUUID();
+        spawnerCombatShip = null;
+        if (owner != null) {
+            SubLevel carrier = ServerShipUtils.getSubLevelAtBlockPos(level, owner.blockPosition());
+            if (carrier != null && carrier != ownShip) spawnerCombatShip = carrier.getUniqueId();
+            else {
+                // Check only loaded hulls. Resolving every archived ship here would force unrelated ships to load.
+                var container = SubLevelContainer.getContainer(level);
+                Vec3 worldOwner = ServerShipUtils.entityWorldPosition(owner);
+                if (container != null) for (ServerSubLevel candidate : container.getAllSubLevels()) {
+                    if (candidate != ownShip && !candidate.isRemoved() && isInsideShipBounds(worldOwner, candidate)) {
+                        spawnerCombatShip = candidate.getUniqueId();
+                        break;
+                    }
+                }
+            }
+        }
+        // Persist only changes so Spawner can clear this NPC when its exact player carrier enters a planet buffer.
+        var planetData=ownShip.getUserDataTag()==null ? new CompoundTag() : ownShip.getUserDataTag().copy();
+        java.util.UUID previousCarrier=planetData.hasUUID("vsie:locked_player_ship")
+                ? planetData.getUUID("vsie:locked_player_ship") : null;
+        if (!Objects.equals(previousCarrier,spawnerCombatShip)) {
+            if (spawnerCombatShip==null) planetData.remove("vsie:locked_player_ship");
+            else planetData.putUUID("vsie:locked_player_ship",spawnerCombatShip);
+            ownShip.setUserDataTag(planetData);
+        }
         Target nextTarget = findNearestHostileTarget(level, ownShip);
         if (!Objects.equals(target, nextTarget)) {
             pursuing = false;
@@ -365,10 +400,10 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         // ServerLevel.players() is dimension-local; no radius or offline-player lookup is involved.
         for (ServerPlayer player : level.players()) {
             if (!player.isAlive() || player.isRemoved() || player.isSpectator()
-                    || isInsideShipBounds(player.position(), ownShip)
-                    || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), player.getGameProfile().getName()) != 1)
+                    || isInsideShipBounds(ServerShipUtils.entityWorldPosition(player), ownShip)
+                    || !isHostilePlayer(player))
                 continue;
-            double distance = player.distanceToSqr(center);
+            double distance = ServerShipUtils.entityWorldPosition(player).distanceToSqr(center);
             if (distance < nearestDistance) {
                 nearestDistance = distance;
                 nearest = new Target(TargetType.PLAYER, player.getUUID());
@@ -377,7 +412,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         // The index belongs to this ServerLevel's own save storage, including its unloaded ships.
         for (var ship : EnemyTargetIndex.get(level).entries()) {
             if (ship.id().equals(ownShip.getUniqueId())
-                    || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), ship.name()) != 1) continue;
+                    || !isHostileShip(ship.id(), ship.name())) continue;
             double distance = ship.center().distanceToSqr(center);
             if (distance < nearestDistance) {
                 nearestDistance = distance;
@@ -387,20 +422,32 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         return nearest;
     }
 
+    private boolean isHostilePlayer(ServerPlayer player) {
+        // A natural encounter's designated player is a combat target even without an IFF name prefix.
+        return player.getUUID().equals(spawnerCombatTarget)
+                || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), player.getGameProfile().getName()) == 1;
+    }
+
+    private boolean isHostileShip(UUID id, String name) {
+        return id.equals(spawnerCombatShip)
+                || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), name) == 1;
+    }
+
     private @Nullable TargetMotion resolveTargetMotion(ServerLevel level, ServerSubLevel ownShip, Target selected) {
         if (selected.type == TargetType.PLAYER) {
             ServerPlayer player = level.getServer().getPlayerList().getPlayer(selected.id);
             if (player == null || player.serverLevel() != level || !player.isAlive() || player.isSpectator()
-                    || isInsideShipBounds(player.position(), ownShip)
-                    || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), player.getGameProfile().getName()) != 1) {
+                    || isInsideShipBounds(ServerShipUtils.entityWorldPosition(player), ownShip)
+                    || !isHostilePlayer(player)) {
                 return null;
             }
             // Function: Minecraft player motion is per tick, while Sable rigid-body velocity is expressed per second.
             return new TargetMotion(
-                    player.position(),
-                    player.getEyePosition(),
-                    player.getDeltaMovement().scale(20.0D),
-                    new TargetView(player.position(), player.getEyePosition(), player.getLookAngle(), player.getUUID())
+                    ServerShipUtils.entityWorldPosition(player),
+                    ServerShipUtils.entityWorldEyePosition(player),
+                    ServerShipUtils.entityWorldVelocity(player),
+                    new TargetView(ServerShipUtils.entityWorldPosition(player), ServerShipUtils.entityWorldEyePosition(player),
+                            player.getLookAngle(), player.getUUID())
             );
         }
 
@@ -409,13 +456,13 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         if (targetShip == null) {
             // Keep a selected saved position while its native plot/physics finishes loading.
             var stored = targetIndex.entry(selected.id);
-            if (stored == null || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), stored.name()) != 1) return null;
+            if (stored == null || !isHostileShip(selected.id, stored.name())) return null;
             return new TargetMotion(stored.center(), stored.center(), Vec3.ZERO,
                     new TargetView(stored.center(), stored.center(), stored.forward(), null));
         }
         if (targetShip.getLevel() != level
                 || targetShip == ownShip || targetShip.isRemoved()
-                || ScanNearByShips.getPriority(getEnemyPattern(), getAllyPattern(), targetShip.getName()) != 1) {
+                || !isHostileShip(targetShip.getUniqueId(), targetShip.getName())) {
             return null;
         }
         Vec3 center = ServerShipUtils.getStructureCenterWorld(targetShip);
@@ -504,7 +551,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         diagnosticVelocity.set(velocity);
         Vector3d targetCenter = toVector(targetMotion.position);
         if (!orbitPathInitialized) {
-            initializeOrbitPath(toVector(shipCenter).sub(targetCenter));
+            initializeOrbitPath(toVector(shipCenter).sub(targetCenter), getCurrentWorldForward(ship));
         }
 
         // Retreats must not trigger a pursuit boost merely because they are increasing separation.
@@ -515,10 +562,11 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         // Slow the orbit when its centripetal demand alone would exceed the acceleration budget.
         double pathSpeed = Math.min(normalSpeed, Math.sqrt(maxAcceleration * effectiveOrbitRadius));
         double angularSpeed = pathSpeed / effectiveOrbitRadius;
-        updateRoll();
+        if (!largeShipMode) updateRoll();
         boolean activeBurst = attackVolleyStarted && attackWeapons.hasActiveAutocannonBurst;
         if (skillRuntime.active() == null) backstabManeuver = null;
         boolean hasTargetView = targetMotion.view.lookDirection.lengthSqr() > EPSILON;
+        boolean weaponReady = !attackWeapons.allReadyCannons.isEmpty() || !attackWeapons.allReadyAutocannons.isEmpty();
         var counterConfig = aiSettings.skill(EnemySkill.CLOSE_COUNTERATTACK);
         boolean closeThreat = counterConfig.enabled() && counterConfig.frequencyPercent() > 0
                 && skillRuntime.energy() >= counterConfig.energyCost()
@@ -528,7 +576,8 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                 && !skillRuntime.isDecisionOverdue() && !closeThreat;
         if (EnemyCombatPolicy.canTrySkill(hasTargetView, skillRuntime.active() != null, deferSkillForVolley)) {
             EnemySkill started = skillRuntime.tryStart(aiSettings,
-                    skill -> (!skill.isFlankAttack() || hasTargetView)
+                    skill -> (skill.category() != EnemySkill.Category.ATTACK || weaponReady)
+                            && (!skill.isFlankAttack() || hasTargetView)
                             && (skill != EnemySkill.CLOSE_COUNTERATTACK || closeThreat)
                             && (skill != EnemySkill.ESCAPE || nearestEscapePlayer(serverLevel, ship, targetMotion) != null),
                     orbitRandom);
@@ -552,13 +601,14 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                 started = null;
             }
             if (started != null) {
+                committedAutocannons.clear();
                 // Each paid skill starts a fresh maneuver and suppresses the ordinary volley.
                 attackRun = null;
                 tacticalManeuver = started.category() != EnemySkill.Category.MANEUVER ? null
                         : new EnemyTacticalManeuver(toVector(shipCenter),
                                 targetCenter.sub(toVector(shipCenter), new Vector3d()), orbitRandom.nextBoolean());
-                sustainedAttackEndTick = started == EnemySkill.SUSTAINED_ATTACK
-                        ? serverLevel.getGameTime() + started.durationTicks() : -1;
+                // Preparation is bounded by the skill timeout. The firing deadline starts once a shot is possible.
+                sustainedAttackEndTick = -1;
                 closeCounterattack = started == EnemySkill.CLOSE_COUNTERATTACK ? new EnemyCloseCounterattack() : null;
                 attackPhase = AttackPhase.ORBITING;
                 attackAimBlend = 0;
@@ -606,10 +656,9 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         // An already-valid rear position on the activation tick also completes the approach deadline.
         if (backstabActive && !frontAttackActive && !movingForSkill) backstabApproachDeadline = -1;
         if (movingForSkill && skillRuntime.active() == EnemySkill.BACKSTAB) {
-            // Rear approaches may use full pursuit speed and twice the damaged propulsion acceleration budget.
+            // Rear approaches use pursuit speed and the same configured linear acceleration ceiling as orbiting.
             speedLimit = maxSpeed;
             guidanceSpeedLimit = speedLimit;
-            maxAcceleration = Math.min(Double.MAX_VALUE, maxAcceleration * 2);
         }
         if (movingForSkill) {
             // Recheck distance even while aiming so a moving rear waypoint cannot leave us firing from a stale position.
@@ -636,10 +685,6 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
 
         double requiredAttackAlignment = calculateAttackFireAlignment(effectiveOrbitRadius);
         boolean facingTarget = currentForward.dot(attackDirection) >= requiredAttackAlignment;
-        if (counterattackActive && closeCounterattack.startWhenAligned(serverLevel.getGameTime(), facingTarget)) {
-            // Turning time never consumes the promised five seconds of firing or three seconds of retreat.
-            skillRuntime.allowExecutionTicks(EnemyCloseCounterattack.FIRE_TICKS);
-        }
         boolean counterattackRetreat = counterattackActive && closeCounterattack.retreating(serverLevel.getGameTime());
         if (counterattackRetreat) {
             // Retreat uses the propulsion-scaled maximum, independently of ordinary pursuit detection.
@@ -711,6 +756,12 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
             // Close a distant target at pursuit speed; keep the normal orbit correction gentle.
             Vector3d positionCorrection = clampLength(positionError.mul(pursuing ? 0.8 : POSITION_GAIN), maxPositionCorrection);
             desiredVelocity.add(positionCorrection);
+            if (largeShipMode) {
+                // Follow the target's altitude gently while keeping the orbit itself in the XZ plane.
+                double climbLimit = Math.min(12.0D, speedLimit * .18D);
+                desiredVelocity.y = Math.clamp(targetMotion.velocity.y
+                        + (targetCenter.y - shipCenter.y) * .15D, -climbLimit, climbLimit);
+            }
         }
         diagnosticRequestedVelocity.set(desiredVelocity);
         List<EnemyCollisionAvoidance.Obstacle> obstacles = collectCollisionObstacles(serverLevel, ship, shipCenter, ownHalfSize);
@@ -734,15 +785,20 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                 ? new Vector3d(desiredVelocity).normalize() : radial);
         if (!independentAim && !backstabActive && !tacticalActive && !directAttackActive && !outwardRetreat && !collisionAvoidanceActive) {
             // Steer the nose toward the planned course, then drive along the core; safety still rechecks the actual next velocity.
-            desiredVelocity = EnemyCoreMotionLimits.forwardFlightVelocity(getCurrentWorldForward(ship), desiredVelocity, speedLimit);
+            Vector3d forward = getCurrentWorldForward(ship);
+            desiredVelocity = largeShipMode
+                    ? EnemyCoreMotionLimits.horizontalFlightVelocity(forward, desiredVelocity, speedLimit)
+                    : EnemyCoreMotionLimits.forwardFlightVelocity(forward, desiredVelocity, speedLimit);
             diagnosticRequestedVelocity.set(desiredVelocity);
         }
 
+        // Skills bypass gentle cruise response; the final propulsion stage applies the shared linear ceiling.
+        boolean accelerationUnlocked = independentAim || backstabActive || tacticalActive;
         // Clamp after target velocity and all position/orbit corrections have been combined.
         Vector3d deltaVelocity = EnemyCoreMotionLimits.velocityChange(
                 velocity, desiredVelocity, speedLimit, maxAcceleration, PHYSICS_STEP_SECONDS,
-                counterattackRetreat || directAttackActive || backstabActive || tacticalActive || attackPhase == AttackPhase.RETURNING);
-        // Recheck avoidance after steering; the final combined change still shares the damaged propulsion budget.
+                accelerationUnlocked || directAttackActive || attackPhase == AttackPhase.RETURNING);
+        // Recheck avoidance after steering before applying the same active-skill exemption to the final impulse.
         Vector3d nextVelocity = new Vector3d(velocity).add(deltaVelocity);
         Vector3d safeNext = EnemyCollisionAvoidance.steer(toVector(shipCenter), nextVelocity, ownHalfSize, obstacles, speedLimit);
         if (com.kodu16.vsie.config.EnemyAiServerConfig.avoidanceEnabled() && safeNext.distanceSquared(nextVelocity) > EPSILON) {
@@ -755,7 +811,10 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
             }
         }
         if (collisionAvoidanceActive && safeNext.lengthSquared() > EPSILON) normalForward.set(safeNext).normalize();
-        deltaVelocity = EnemyPropulsion.boundedDelta(velocity, safeNext, maxAcceleration, PHYSICS_STEP_SECONDS);
+        if (largeShipMode) normalForward.set(EnemyCoreMotionLimits.limitedPitch(
+                normalForward, getCurrentWorldForward(ship), LARGE_SHIP_CRUISE_PITCH));
+        deltaVelocity = EnemyPropulsion.boundedDelta(velocity, safeNext, speedLimit,
+                maxAcceleration, PHYSICS_STEP_SECONDS, accelerationUnlocked);
         safeNext.set(velocity).add(deltaVelocity);
         diagnosticNextVelocity.set(safeNext);
         if (collisionAvoidanceActive) diagnosticMovement = "AVOIDING_COLLISION";
@@ -790,15 +849,24 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                 : diagnosticReadyWeapons == 0 ? attackWeapons.hasActiveAutocannonBurst ? "BURST_ACTIVE" : "WEAPON_COOLDOWN"
                 : "READY";
         if (counterattackActive) {
+            // Start on this tick's final alignment and avoidance result, after the flight checks above.
+            if (closeCounterattack.startWhenAligned(serverLevel.getGameTime(), aligned && weaponReady))
+                skillRuntime.allowExecutionTicks(EnemyCloseCounterattack.FIRE_TICKS);
             // Check each request and queued round against the same fixed window and live target alignment.
             diagnosticFiring = !closeCounterattack.firing(serverLevel.getGameTime()) ? "COUNTERATTACK_WAITING_FOR_AIM"
-                    : aligned ? "COUNTERATTACK_FIRING" : "NOT_ALIGNED";
+                    : !aligned ? "NOT_ALIGNED" : weaponReady ? "COUNTERATTACK_FIRING" : "WEAPON_COOLDOWN";
             if (aligned && closeCounterattack.firing(serverLevel.getGameTime())) {
                 fireReadyWeapons(serverLevel, ship, attackWeapons.allReadyCannons, attackWeapons.allReadyAutocannons, true);
             } else stopLinkedSkillBursts();
         } else if (sustainedActive) {
-            // Every request and every queued autocannon round still passes live alignment checks.
-            if (aligned) {
+            long now = serverLevel.getGameTime();
+            if (sustainedAttackEndTick < 0 && aligned && weaponReady) {
+                int duration = EnemySkill.SUSTAINED_ATTACK.durationTicks();
+                sustainedAttackEndTick = now + duration;
+                skillRuntime.allowExecutionTicks(duration);
+            }
+            diagnosticFiring = !aligned ? "NOT_ALIGNED" : !weaponReady ? "WEAPON_COOLDOWN" : "READY";
+            if (aligned && sustainedAttackEndTick >= 0 && now < sustainedAttackEndTick) {
                 fireReadyWeapons(serverLevel, ship, attackWeapons.allReadyCannons, attackWeapons.allReadyAutocannons, true);
             } else {
                 stopLinkedSkillBursts();
@@ -806,7 +874,11 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         } else if (backstabActive) {
             if (attackPhase == AttackPhase.AIMING && rearAttackWindow != null) {
                 boolean startedBefore = rearAttackWindow.started();
-                var state = rearAttackWindow.update(serverLevel.getGameTime(), behindPlayer, aligned);
+                // Only the first window tick needs a ready weapon. Later cooldowns never extend the deadline.
+                var state = rearAttackWindow.update(serverLevel.getGameTime(), behindPlayer,
+                        aligned && (startedBefore || weaponReady));
+                if (state == EnemyRearAttackWindow.State.WAITING && aligned && !weaponReady)
+                    diagnosticFiring = "WEAPON_COOLDOWN";
                 if (state == EnemyRearAttackWindow.State.FINISHED) diagnosticFiring = "REAR_WINDOW_FINISHED";
                 if (!startedBefore && rearAttackWindow.started()) {
                     skillRuntime.allowExecutionTicks(rearAttackWindow.durationTicks());
@@ -917,7 +989,17 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         return Double.isFinite(dot) ? String.format(Locale.ROOT, "%.3f", Math.toDegrees(Math.acos(Mth.clamp(dot, -1, 1)))) : "NONE";
     }
 
-    private void initializeOrbitPath(Vector3d initialOffset) {
+    private void initializeOrbitPath(Vector3d initialOffset, Vector3d shipForward) {
+        if (largeShipMode) {
+            // A target directly above or below still gets a valid horizontal orbit.
+            orbitRadial.set(initialOffset.x, 0, initialOffset.z);
+            if (orbitRadial.lengthSquared() < EPSILON) orbitRadial.set(shipForward.x, 0, shipForward.z);
+            if (orbitRadial.lengthSquared() < EPSILON) orbitRadial.set(1, 0, 0);
+            orbitRadial.normalize();
+            orbitNormal.set(0, orbitRandom.nextBoolean() ? 1 : -1, 0);
+            orbitPathInitialized = true;
+            return;
+        }
         if (isFinite(initialOffset) && initialOffset.lengthSquared() > EPSILON) {
             orbitRadial.set(initialOffset).normalize();
         } else {
@@ -929,6 +1011,10 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     }
 
     private void advanceOrbitPath(double angularDistance) {
+        if (largeShipMode) {
+            orbitRadial.rotateY(orbitNormal.y * angularDistance).normalize();
+            return;
+        }
         // Function: alternate a complete circular orbit with a full-circle, eased plane transition.
         int cycleGuard = 0;
         while (angularDistance > EPSILON && cycleGuard++ < 16) {
@@ -1062,6 +1148,19 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         return minimum + orbitRandom.nextInt(maximum - minimum + 1);
     }
 
+    private void upgradeFleetAcceleration(ServerSubLevel ship) {
+        if (xirAccelerationRevision >= 1 || xirAccelerationChecked) return;
+        var data = ship.getUserDataTag();
+        if (data == null || !data.contains("vsie:spawner_ship_label")) return;
+        xirAccelerationChecked = true;
+        String pack = data.getCompound("vsie:spawner_ship_label").getString("Pack");
+        if (!com.kodu16.vsie.integration.spawner.XirAccelerationUpgrade.managed(pack)) return;
+        maxAcceleration = com.kodu16.vsie.integration.spawner.XirAccelerationUpgrade.value(pack, maxAcceleration, xirAccelerationRevision);
+        xirAccelerationRevision = 1;
+        setChanged();
+        sendData();
+    }
+
     private void updateAttackState(boolean canAttack, boolean mayBeginAttack) {
         if (!canAttack) {
             if (attackPhase == AttackPhase.AIMING) {
@@ -1077,6 +1176,8 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
             }
             // A ready weapon and an offensive decision start a finite pass; the core does not own individual weapon cooldowns.
             attackPhase = AttackPhase.AIMING;
+            // Reacquiring a flank firing position must not refill that skill's existing volley allowance.
+            if (skillRuntime.active() == null) committedAutocannons.clear();
             attackRun = null;
             attackAimBlend = 1.0D;
         } else if (attackPhase == AttackPhase.AIMING) {
@@ -1087,6 +1188,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     }
 
     private void resetAttackState() {
+        committedAutocannons.clear();
         escapingPlayer = null;
         if (backstabManeuver != null || rearAttackWindow != null || sustainedAttackEndTick >= 0 || closeCounterattack != null)
             stopLinkedSkillBursts();
@@ -1171,6 +1273,8 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         }
         boolean burstStarted = false;
         for (var autocannon : autocannons) {
+            // Blueprint opt-in bounds an entire attack, including repeated requests during long skill windows.
+            if (autocannon.isLimitedToOneBurstPerAttack() && committedAutocannons.contains(autocannon.getBlockPos())) continue;
             // Validate alignment before queueing as well as before every actual round.
             if (resolveAttackWeaponAim(autocannon.getBlockPos(), serverLevel.getGameTime(), skillControlled) == null) {
                 failed = true;
@@ -1181,6 +1285,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                     ? autocannon.startSkillBurst(serverLevel.getGameTime(), 1.5D)
                     : autocannon.startBurst(serverLevel.getGameTime(), 1.5D);
             burstStarted |= queued;
+            if (queued && autocannon.isLimitedToOneBurstPerAttack()) committedAutocannons.add(autocannon.getBlockPos());
             failed |= !queued;
             logWeaponDiagnosticState(autocannon.getBlockPos(), queued ? "BURST_QUEUED" : "BURST_START_REJECTED");
         }
@@ -1210,7 +1315,11 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     }
 
     /** A committed autocannon volley outlives aiming phases and skill windows, but never its valid owner. */
-    public record AutocannonBurstAim(boolean allowed, @Nullable Vec3 target, double minimumAlignment) { }
+    public record AutocannonBurstAim(boolean allowed, @Nullable Vec3 target, double minimumAlignment, Vec3 targetVelocity) {
+        public AutocannonBurstAim(boolean allowed, @Nullable Vec3 target, double minimumAlignment) {
+            this(allowed, target, minimumAlignment, Vec3.ZERO);
+        }
+    }
 
     public AutocannonBurstAim resolveAutocannonBurstAim(BlockPos weaponPos, ServerSubLevel weaponShip) {
         if (spawnerDestroyed || isRemoved() || !(level instanceof ServerLevel serverLevel)
@@ -1225,7 +1334,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         TargetMotion motion = target == null ? null : resolveTargetMotion(serverLevel, weaponShip, target);
         Vec3 aim = motion == null ? null : skillRuntime.active() != null && skillRuntime.active().isFlankAttack()
                 ? motion.view.aimPosition : motion.aimPosition;
-        return new AutocannonBurstAim(true, aim, rearAttackRequiredAlignment);
+        return new AutocannonBurstAim(true, aim, rearAttackRequiredAlignment, motion == null ? Vec3.ZERO : motion.velocity);
     }
 
     public boolean canFireAttackWeapon(BlockPos weaponPos, long gameTime, boolean skillBurst) {
@@ -1347,6 +1456,15 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         }
         // This final gate covers every impulse, including gravity compensation and idle collision avoidance.
         if (getPropulsionScale() <= 0) return;
+        var planetBody=RigidBodyHandle.of(ship);
+        var planetMass=ship.getMassTracker();
+        if (planetBody!=null && planetBody.isValid() && planetMass!=null && !planetMass.isInvalid()
+                && planetMass.getMass()>0) {
+            var facing=getBlockState().getValue(HorizontalDirectionalBlock.FACING);
+            var proposed=planetBody.getLinearVelocity(new Vector3d()).fma(1/planetMass.getMass(),force);
+            if (com.kodu16.vsie.integration.deepspace.PlanetExclusion.enforce(ship,
+                    new Vector3d(facing.getStepX(),0,facing.getStepZ()),proposed)) return;
+        }
         propulsionVisualImpulse.add(force);
         propulsionVisualTorque.add(torque);
         ServerShipUtils.applyWorldForceAndTorqueAtCenterOfMass(ship, force, torque);
@@ -1697,6 +1815,14 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
 
         Vector3d currentForward = ship.logicalPose().orientation().transform(new Vector3d(localForward));
         Vector3d currentUp = ship.logicalPose().orientation().transform(new Vector3d(localUp));
+        if (largeShipMode) {
+            // World up levels the hull; aiming may still request a modest pitch.
+            desiredForward = EnemyCoreMotionLimits.limitedPitch(desiredForward, currentForward,
+                    attackTurning ? LARGE_SHIP_COMBAT_PITCH : LARGE_SHIP_CRUISE_PITCH);
+            Vector3d worldUp = new Vector3d(0, 1, 0);
+            desiredUp = EnemyFireControl.upDirection(desiredForward, worldUp, worldUp);
+            rollAuthority = 0.0D;
+        }
         desiredUp.rotateAxis(
                 currentRollAngle * rollAuthority,
                 desiredForward.x,
@@ -1769,16 +1895,17 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     }
 
     public void applySettings(String enemy, String ally, double radius, double speed, double maximumSpeed,
-                              double acceleration, int maxThrusters, EnemyAiSettings settings) {
+                              double acceleration, int maxThrusters, boolean largeShip, EnemyAiSettings settings) {
         setEnemy(sanitizePattern(enemy));
         setAlly(sanitizePattern(ally));
         orbitRadius = finiteSetting(radius, MIN_ORBIT_RADIUS, MAX_ORBIT_RADIUS, 64.0D);
-        normalSpeed = finiteSetting(speed, MIN_ORBIT_SPEED, MAX_ORBIT_SPEED, 8.0D);
+        normalSpeed = finiteSetting(speed, MIN_ORBIT_SPEED, MAX_ORBIT_SPEED, 8.0D / 3.6D);
         maxSpeed = Math.max(normalSpeed, finiteSetting(maximumSpeed, MIN_ORBIT_SPEED, MAX_ORBIT_SPEED, normalSpeed));
         guidanceSpeedLimit = normalSpeed;
         pursuing = false;
         maxAcceleration = finiteSetting(acceleration, MIN_MAX_ACCELERATION, MAX_MAX_ACCELERATION, DEFAULT_MAX_ACCELERATION);
         maxEnemyThrusters = Mth.clamp(maxThrusters, 1, EnemyPropulsion.MAX_CONFIGURED_THRUSTERS);
+        setLargeShipMode(largeShip);
         aiSettings = settings;
         skillRuntime.reconfigure(aiSettings);
         resetAttackState();
@@ -1816,6 +1943,16 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         return orbitRadius;
     }
 
+    public boolean isLargeShipMode() { return largeShipMode; }
+
+    private void setLargeShipMode(boolean enabled) {
+        // Discard the previous plane and roll schedule when the flight model changes.
+        if (largeShipMode != enabled) {
+            largeShipMode = enabled;
+            resetOrbitPath();
+        }
+    }
+
     public double getNormalSpeed() {
         return normalSpeed;
     }
@@ -1851,6 +1988,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                 maxAcceleration,
                 maxEnemyThrusters,
                 activeEnemyThrusters.size(),
+                largeShipMode,
                 aiSettings,
                 skillRuntime.energy(), coreDrops.inventory(), coreDrops.chances()
         );
@@ -1859,6 +1997,8 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
     @Override
     public void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
+        xirAccelerationRevision = tag.getInt("XirAccelerationRevision");
+        xirAccelerationChecked = false;
         coreDrops.load(tag.getCompound("CoreDrops"), registries);
         spawnerDestroyed = tag.getBoolean("SpawnerDestroyed");
         // Function: accept saves created before enemy core inherited shared controller IFF storage.
@@ -1871,6 +2011,7 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         if (tag.contains("OrbitRadius")) {
             orbitRadius = finiteSetting(tag.getDouble("OrbitRadius"), MIN_ORBIT_RADIUS, MAX_ORBIT_RADIUS, 64.0D);
         }
+        setLargeShipMode(tag.getBoolean("LargeShipMode"));
         maxEnemyThrusters = tag.contains("MaxEnemyThrusters")
                 ? Mth.clamp(tag.getInt("MaxEnemyThrusters"), 1, EnemyPropulsion.MAX_CONFIGURED_THRUSTERS) : 1;
         aiSettings = tag.contains("EnemyAi") ? EnemyAiData.read(tag.getCompound("EnemyAi")) : EnemyAiSettings.DEFAULT;
@@ -1887,6 +2028,11 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
                 : tag.contains("OrbitSpeed") ? tag.getDouble("OrbitSpeed") : 8.0D, MIN_ORBIT_SPEED, MAX_ORBIT_SPEED, 8.0D);
         maxSpeed = Math.max(normalSpeed, finiteSetting(tag.contains("MaxSpeed") ? tag.getDouble("MaxSpeed")
                 : normalSpeed, MIN_ORBIT_SPEED, MAX_ORBIT_SPEED, normalSpeed));
+        // Migrate legacy blueprint/save values once; subsequent GUI edits already use blocks per second.
+        if (tag.getInt("LinearSpeedUnitRevision") < 1) {
+            normalSpeed /= 3.6D;
+            maxSpeed /= 3.6D;
+        }
         guidanceSpeedLimit = normalSpeed;
         pursuing = false;
     }
@@ -1897,9 +2043,12 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
         tag.put("CoreDrops", coreDrops.save(registries));
         tag.putBoolean("SpawnerDestroyed", spawnerDestroyed);
         tag.putDouble("OrbitRadius", orbitRadius);
+        tag.putBoolean("LargeShipMode", largeShipMode);
         tag.putDouble("NormalSpeed", normalSpeed);
         tag.putDouble("MaxSpeed", maxSpeed);
+        tag.putInt("LinearSpeedUnitRevision", 1);
         tag.putDouble("MaxAcceleration", maxAcceleration);
+        tag.putInt("XirAccelerationRevision", xirAccelerationRevision);
         tag.putInt("MaxEnemyThrusters", maxEnemyThrusters);
         tag.put("EnemyAi", EnemyAiData.write(aiSettings));
         tag.putDouble("SkillEnergy", skillRuntime.energy());
@@ -1907,7 +2056,79 @@ public class EnemyCoreBlockEntity extends AbstractControlSeatBlockEntity impleme
 
     @Override
     public boolean supportsLinkedPeripheralType(int type) {
-        return type == ENEMY_CANNON_PERIPHERAL_TYPE || type == ENEMY_THRUSTER_PERIPHERAL_TYPE;
+        return type == TURRET_PERIPHERAL_TYPE || type == ENEMY_CANNON_PERIPHERAL_TYPE
+                || type == ENEMY_THRUSTER_PERIPHERAL_TYPE;
+    }
+
+    public record TurretTarget(Vec3 point, @Nullable ServerPlayer player, @Nullable ServerSubLevel ship) { }
+
+    private long turretTargetTick = Long.MIN_VALUE;
+    private @Nullable TurretTarget turretTarget;
+
+    // Friendly controllers reuse turret authority with ship-only acquisition.
+    protected boolean canTargetPlayers() { return true; }
+    protected boolean canTargetShip(ServerSubLevel ship) { return true; }
+    protected double turretScanRange() { return Math.clamp(orbitRadius * 1.5D,128.0D,768.0D); }
+
+    /** Share one IFF and visibility decision across all linked turrets per server tick. */
+    public @Nullable TurretTarget getVisibleTurretTarget(ServerLevel level, ServerSubLevel ownShip) {
+        if (spawnerDestroyed) return null;
+        if (turretTargetTick == level.getGameTime()) return turretTarget;
+        turretTargetTick = level.getGameTime();
+        turretTarget = null;
+        Vec3 from = ServerShipUtils.getBlockCenterWorld(ownShip, getBlockPos());
+        double range = turretScanRange();
+        double nearest = range * range;
+        for (ServerPlayer player : level.players()) {
+            if (!canTargetPlayers() || !player.isAlive() || player.isRemoved() || player.isCreative() || player.isSpectator()
+                    || isInsideShipBounds(ServerShipUtils.entityWorldPosition(player), ownShip)
+                    || !isHostilePlayer(player))
+                continue;
+            Vec3 point = ServerShipUtils.entityWorldEyePosition(player);
+            double distance = from.distanceToSqr(point);
+            if (distance < nearest && hasTurretSight(level, ownShip, from, point, null)) {
+                nearest = distance;
+                turretTarget = new TurretTarget(point, player, null);
+            }
+        }
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null) return turretTarget;
+        for (ServerSubLevel ship : container.getAllSubLevels()) {
+            if (ship == ownShip || ship.isRemoved() || !canTargetShip(ship)
+                    || !isHostileShip(ship.getUniqueId(), ship.getName()))
+                continue;
+            Vec3 center = ServerShipUtils.getStructureCenterWorld(ship);
+            if (center == null || from.distanceToSqr(center) >= nearest) continue;
+            // Sample the center and shoulders so an open frame can still be acquired.
+            var bounds = ship.getPlot().getBoundingBox();
+            double dx = (bounds.maxX() - bounds.minX()) * .3D;
+            double dz = (bounds.maxZ() - bounds.minZ()) * .3D;
+            for (Vec3 localOffset : List.of(Vec3.ZERO, new Vec3(dx, 0, 0), new Vec3(-dx, 0, 0),
+                    new Vec3(0, 0, dz), new Vec3(0, 0, -dz))) {
+                var offset = ship.logicalPose().transformNormal(new Vector3d(localOffset.x, localOffset.y, localOffset.z));
+                Vec3 point = center.add(offset.x, offset.y, offset.z);
+                if (hasTurretSight(level, ownShip, from, point, ship)) {
+                    nearest = from.distanceToSqr(center);
+                    turretTarget = new TurretTarget(point, null, ship);
+                    break;
+                }
+            }
+        }
+        return turretTarget;
+    }
+
+    private static boolean hasTurretSight(ServerLevel level, ServerSubLevel ownShip, Vec3 from, Vec3 to,
+                                          @Nullable ServerSubLevel targetShip) {
+        // An armored core can see out of its own hull; terrain and other ships still occlude.
+        var hit = com.kodu16.vsie.foundation.LoadedChunkRaycast.clipIgnoringUnloadedChunks(level, from, to,
+                net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE,
+                net.minecraft.world.phys.shapes.CollisionContext.empty(), context -> {
+                    if (context instanceof dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension extension)
+                        extension.sable$setIgnoredSubLevel(ownShip);
+                });
+        if (targetShip == null) return hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+        return hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
+                && ServerShipUtils.getSubLevelAtBlockPos(level, hit.getBlockPos()) == targetShip;
     }
 
     @Override

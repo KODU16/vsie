@@ -16,8 +16,12 @@ public final class SpawnerEnemyTarget {
 
     public static @Nullable ServerPlayer find(ServerLevel level, ServerSubLevel ship) {
         if (!ModList.get().isLoaded("sablespawner")) return null;
+        // New Spawner ships carry their owner in persistent user data, including across unload/reload.
+        var tag = ship.getUserDataTag();
+        if (tag != null && tag.hasUUID("sablespawner:target_player"))
+            return level.getPlayerByUUID(tag.getUUID("sablespawner:target_player")) instanceof ServerPlayer player ? player : null;
         try {
-            // Resolve once on escape activation, never on every physics tick.
+            // Older ships use the optional tracker API; callers resolve once per target scan.
             Object global = Class.forName("dev.sablespawner.util.AccessUtil")
                     .getMethod("getGlobalControl").invoke(null);
             if (global == null) return null;
@@ -32,7 +36,7 @@ public final class SpawnerEnemyTarget {
         } catch (ReflectiveOperationException | RuntimeException exception) {
             if (!reportedFailure) {
                 reportedFailure = true;
-                LogUtils.getLogger().warn("Unable to resolve Spawner escape owner; using combat target player", exception);
+                LogUtils.getLogger().warn("Unable to resolve Spawner owner; using configured enemy identification", exception);
             }
             return null;
         }

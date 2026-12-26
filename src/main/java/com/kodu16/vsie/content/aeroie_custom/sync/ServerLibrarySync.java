@@ -46,6 +46,17 @@ public final class ServerLibrarySync {
     }
     public static void refresh(MinecraftServer server) {
         owner=server;
+        // The integrated host already reads local files; build transfer caches only for actual network clients.
+        boolean networkClients = server.getPlayerList().getPlayers().stream()
+                .anyMatch(player -> !player.connection.getConnection().isMemoryConnection());
+        if (!networkClients) {
+            IO.execute(() -> {
+                // Local ZIP imports remain available without manufacturing a network snapshot.
+                for (String error : com.kodu16.vsie.content.aeroie_custom.CustomLibraryPackages.refresh())
+                    com.mojang.logging.LogUtils.getLogger().warn("AeroIE server library: {}", error);
+            });
+            return;
+        }
         if (building!=null && !building.isDone()) return;
         building=CompletableFuture.supplyAsync(() -> {
             try { return ServerLibraryArchive.capture(); }
@@ -56,6 +67,8 @@ public final class ServerLibrarySync {
             if (error!=null) { com.mojang.logging.LogUtils.getLogger().error("Cannot prepare AeroIE server library",error); return; }
             current=snapshot;
             for (var player:server.getPlayerList().getPlayers()) {
+                // LAN guests receive resources; their local host never downloads its own library into a second copy.
+                if (player.connection.getConnection().isMemoryConnection()) continue;
                 if (snapshot.hash().equals(OFFERED.get(player.getUUID()))) continue;
                 TRANSFERS.remove(player.getUUID()); OFFERED.put(player.getUUID(),snapshot.hash());
                 ModNetworking.sendToPlayer(new ServerLibraryPackets.Offer(snapshot.hash(),snapshot.size()),player);

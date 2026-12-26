@@ -24,11 +24,15 @@ public final class CustomCraftingPackets {
             context.enqueueWork(() -> {
                 if (!(context.player() instanceof ServerPlayer player) || !CustomTerminalPermissions.allowed(player)) return;
                 try {
-                    CustomCraftingCatalog.get(player.serverLevel()).publish(CustomDeviceDefinition.fromJson(packet.json));
+                    var definition = CustomDeviceDefinition.fromJson(packet.json);
+                    CustomCraftingCatalog.get(player.serverLevel()).publish(definition);
                     com.kodu16.vsie.content.aeroie_custom.sync.ServerLibrarySync.refresh(player.server);
+                    // Confirm server acceptance separately from the subsequent resource distribution.
+                    player.displayClientMessage(Component.translatable("message.vsie.server_library.published",
+                            definition.name).withStyle(net.minecraft.ChatFormatting.AQUA), false);
                 }
                 catch (IllegalArgumentException e) {
-                    player.displayClientMessage(Component.translatable("screen.vsie.custom_crafting.publish_failed", e.getMessage()), false);
+                    player.displayClientMessage(Component.translatable("screen.vsie.custom_crafting.publish_failed", e.getMessage()).withStyle(net.minecraft.ChatFormatting.AQUA), false);
                 }
             });
         }

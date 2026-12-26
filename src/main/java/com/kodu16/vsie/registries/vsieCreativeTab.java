@@ -80,6 +80,7 @@ public class vsieCreativeTab {
             output.accept(vsieBlocks.CONTROL_SEAT_BLOCK);
             // Keep both pilot controller variants together in the creative inventory.
             output.accept(vsieBlocks.VEHICLE_CONTROL_SEAT_BLOCK);
+            output.accept(vsieBlocks.AUTOMATIC_CONTROL_SEAT);
 
             output.accept(vsieItems.LINKER);
             output.accept(vsieItems.IFF);

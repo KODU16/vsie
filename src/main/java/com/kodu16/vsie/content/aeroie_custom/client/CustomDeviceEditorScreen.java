@@ -69,6 +69,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private List<CustomDeviceDefinition> savedDefinitions = List.of();
     private final List<EditBox> allFields = new ArrayList<>();
     private EditBox definitionName;
+    private EditBox definitionDescription;
+    private CustomInlineCrafting inlineCrafting;
     private EditBox boneId;
     private EditBox parentId;
     private EditBox modelPath;
@@ -86,6 +88,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private EditBox fireAnimationPath;
     private EditBox fireAnimationName;
     private EditBox energyPerTick;
+    private EditBox fortuneLevel;
     private EditBox laserRadius;
     private EditBox ammoItemId;
     private EditBox projectileScale;
@@ -93,6 +96,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private EditBox projectileExplosionRadius;
     private EditBox projectileLifetime;
     private EditBox projectileSpeed;
+    // Decimal seconds are preserved verbatim, including values below one tick.
+    private EditBox projectilePenetration;
     private EditBox projectileFxPath;
     private EditBox projectileFxScale;
     private final EditBox[] projectileFxRotation = new EditBox[3];
@@ -165,7 +170,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     public CustomDeviceEditorScreen(CustomDeviceDefinition imported) {
         this();
         definition = imported.copy();
-        turretPropertiesOpen = !"decoration".equals(definition.deviceType);
+        // Information panels open only through their toolbar toggle.
+        turretPropertiesOpen = false;
     }
 
     @Override
@@ -205,6 +211,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         rotationSpeed = addField(x, turretPropertyY(80), width, 12);
         fireAnimationPath = addField(x, turretPropertyY(98), width, 200);
         fireAnimationName = addField(x, turretPropertyY(116), width, 128);
+        fortuneLevel = addField(x, turretPropertyY(206), width, 3);
         energyPerTick = addField(x, turretPropertyY(152), width, 9);
         laserRadius = addField(x, turretPropertyY(188), width, 12);
         ammoItemId = addField(x, turretPropertyY(152), width, 128);
@@ -213,6 +220,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         projectileExplosionRadius = addField(x, turretPropertyY(206), width, 12);
         projectileLifetime = addField(x, turretPropertyY(224), width, 6);
         projectileSpeed = addField(x, turretPropertyY(242), width, 12);
+        projectilePenetration = addField(x, turretPropertyY(362), width, 32);
         projectileFxPath = addField(x, turretPropertyY(260), width, 200);
         projectileFxScale = addField(x, turretPropertyY(278), width / 3 - 6, 12);
         for (int axis = 0; axis < 3; axis++) {
@@ -228,12 +236,15 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         trailRadius = addField(x, turretPropertyY(134), width, 12);
         projectileFxPath.setEditable(false);
         fireAnimationPath.setEditable(false);
+        inlineCrafting=new CustomInlineCrafting(font,this::addField,field->{allFields.remove(field);removeWidget(field);});
     }
 
     private void createPropertyFields() {
         int fieldX = propertiesFieldX();
         int fieldWidth = propertiesFieldWidth();
         int y = propertyY(25);
+        // Description is shared metadata, editable even when a functional group is selected.
+        definitionDescription = addField(fieldX, y - metadataHeight(), fieldWidth, CustomDeviceDefinition.MAX_DESCRIPTION_LENGTH);
         definitionName = addField(fieldX, y, fieldWidth, 64);
         boneId = addField(fieldX, y += ROW_HEIGHT, fieldWidth, 64);
         parentId = addField(fieldX, y += ROW_HEIGHT, fieldWidth, 64);
@@ -267,6 +278,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         clampPropertiesScroll();
         int fieldX = propertiesFieldX();
         int fieldWidth = propertiesFieldWidth();
+        moveField(definitionDescription, fieldX, propertyY(25) - metadataHeight(), fieldWidth);
         if (isSelectedBoneGroup()) {
             // Function: semantic groups lock identity/resources but still expose authored pivot, rotation and scale.
             for (int axis = 0; axis < 3; axis++) {
@@ -341,15 +353,23 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         return Math.max(64, propertiesWidth - PROPERTIES_LABEL_WIDTH - 26);
     }
 
+    private int metadataHeight() {
+        return ROW_HEIGHT+(definition!=null && "decoration".equals(definition.deviceType)?ROW_HEIGHT:0);
+    }
+
     private int propertyY(int contentY) {
-        return propertiesY + contentY - propertiesScroll;
+        return propertiesY + contentY + metadataHeight() - propertiesScroll;
     }
 
     private int propertiesContentHeight() {
-        if (isSelectedBoneGroup()) {
-            return isSelectedPointFxBone() ? 224 : 136;
+        // Terminal opening lays out panels before a project exists; an empty editor has no property content.
+        if (definition == null) {
+            return 0;
         }
-        return isSelectedPointFxBone() ? 400 : 300;
+        if (isSelectedBoneGroup()) {
+            return (isSelectedPointFxBone() ? 224 : 136) + metadataHeight()+24;
+        }
+        return (isSelectedPointFxBone() ? 400 : 300) + metadataHeight()+(definition.isGeckoAsset()?24:0);
     }
 
     private int propertiesVisibleContentHeight() {
@@ -392,6 +412,9 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             // Function: fixed AeroIE bone groups expose only their pivot while remaining selectable in the hierarchy.
             transformEditMode = TransformEditMode.PIVOT;
         }
+        inlineCrafting.load(definition);
+        definitionDescription.setValue(definition.description);
+        definitionDescription.setEditable(true);
         definitionName.setValue(definition.name);
         definitionName.setEditable(!boneGroup);
         fireCooldown.setValue(Integer.toString(definition.fireCooldownTicks));
@@ -400,6 +423,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         fireAnimationPath.setValue(definition.fireAnimation);
         fireAnimationName.setValue(definition.fireAnimationName);
         energyPerTick.setValue(Integer.toString(definition.energyPerTick));
+        fortuneLevel.setValue(Integer.toString(definition.fortuneLevel));
         laserRadius.setValue(format(definition.laserRadius));
         ammoItemId.setValue(definition.ammoItemId);
         projectileScale.setValue(format(definition.projectileScale));
@@ -407,6 +431,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         projectileExplosionRadius.setValue(format(definition.projectileExplosionRadius));
         projectileLifetime.setValue(Integer.toString(definition.projectileLifetimeTicks));
         projectileSpeed.setValue(format(definition.projectileSpeedBlocksPerSecond));
+        projectilePenetration.setValue(Double.toString(definition.projectilePenetrationSeconds));
         projectileFxPath.setValue(definition.projectileFx.fx);
         projectileFxScale.setValue(format(definition.projectileFx.scale));
         for (int axis = 0; axis < 3; axis++) {
@@ -452,7 +477,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         if (definition.isGeckoAsset()) {
             // Native geometry is edited in Blockbench; only gameplay and point FX are editable here.
             for (EditBox field : allFields) {
-                if (!isTurretPropertyField(field) && field != definitionName && field != pointFxPath
+                if (!isTurretPropertyField(field) && field != definitionName && field != definitionDescription && field != pointFxPath
                         && field != pointFxScale && !java.util.Arrays.asList(pointFxRotation).contains(field)) {
                     field.setEditable(false);
                 }
@@ -470,12 +495,15 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             CustomDeviceDefinition.Bone bone = selectedBone();
             String previousId = bone.id;
             definition.name = definitionName.getValue().trim();
+            definition.description = definitionDescription.getValue().trim();
+            inlineCrafting.apply(definition);
             definition.hudShortName = CustomDeviceDefinition.sanitizeHudShortName(hudShortName.getValue());
             definition.fireCooldownTicks = parsePositiveInt(fireCooldown);
             definition.rotationSpeedDegreesPerTick = parse(rotationSpeed);
             definition.fireAnimation = fireAnimationPath.getValue().trim();
             definition.fireAnimationName = fireAnimationName.getValue().trim();
             definition.energyPerTick = parseNonNegativeInt(energyPerTick);
+            if (definition.isMining()) definition.fortuneLevel = parseNonNegativeInt(fortuneLevel);
             definition.laserRadius = parse(laserRadius);
             definition.ammoItemId = ammoItemId.getValue().trim();
             definition.projectileScale = parse(projectileScale);
@@ -483,6 +511,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             definition.projectileExplosionRadius = parse(projectileExplosionRadius);
             definition.projectileLifetimeTicks = parsePositiveInt(projectileLifetime);
             definition.projectileSpeedBlocksPerSecond = parse(projectileSpeed);
+            definition.projectilePenetrationSeconds = Double.parseDouble(projectilePenetration.getValue().trim());
             definition.projectileFx.fx = projectileFxPath.getValue().trim();
             definition.projectileFx.scale = parse(projectileFxScale);
             for (int axis = 0; axis < 3; axis++) {
@@ -533,6 +562,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             bone.pointFx.fx = pointFxPath.getValue().trim();
             bone.pointFx.scale = parse(pointFxScale);
             if (!previousId.equals(bone.id)) {
+                if(previousId.equals(definition.placementOriginBone))definition.placementOriginBone=bone.id;
                 for (CustomDeviceDefinition.Bone child : definition.bones) {
                     if (previousId.equals(child.parent)) {
                         child.parent = bone.id;
@@ -646,8 +676,6 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         CustomEditorTheme.strip(graphics, panelLeft + 3, viewportBottom, right - 3, bottom - 3);
         graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_editor.header"),
                 panelLeft + 14, panelTop + 15, ACCENT, false);
-        CustomEditorTheme.enabledButton(graphics, font, Component.translatable("screen.vsie.custom_crafting.configure"),
-                right - 122, panelTop + 8, 108, 22, definition != null);
         // Open portable multi-selection libraries without leaving the current definition.
         drawButton(graphics, panelLeft + 52, headerActionY(), 74, 22,
                 Component.translatable("screen.vsie.library.button"), false);
@@ -669,7 +697,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
                     importantPivotsButtonWidth(), 22, 0xFFFFD54F);
         }
         // Keep the device-properties toggle hidden until a definition exists; opening it is meaningless otherwise.
-        if (definition != null && !"decoration".equals(definition.deviceType)) {
+        if (definition != null) {
             drawTopToolIcons(graphics);
         }
         Component viewHint = Component.translatable("screen.vsie.custom_turret_editor.view_hint");
@@ -710,7 +738,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         int y = headerActionY() - 1;
         graphics.fill(x - 5, y - 5, x + 29, y + 29, 0x66272A2F);
         // Keep the device icon while using the common toolbar button frame.
-        var visual = CustomEditorTheme.button(graphics, x - 1, y - 1, 26, 26, turretPropertiesOpen);
+        var visual = CustomEditorTheme.toggleButton(graphics, x - 1, y - 1, 26, 26, turretPropertiesOpen);
         graphics.pose().pushPose();
         // The silhouette follows the raised/depressed face just like a text label.
         graphics.pose().translate(0, visual.labelY(0, 26, 14) - 9, 0);
@@ -770,7 +798,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         if (!"decoration".equals(definition.deviceType)) {
             boolean managesFirepoints = canManageFirepoints();
             CustomEditorTheme.enabledButton(graphics, font, Component.translatable("screen.vsie.custom_turret_editor.add_firepoint"),
-                    hierarchyX + 6, buttonsY - 21, 66, 18, managesFirepoints && definition.bones.size() < CustomDeviceDefinition.MAX_BONES);
+                    hierarchyX + 6, buttonsY - 21, 66, 18, managesFirepoints && definition.firepointCount < CustomDeviceDefinition.MAX_EMITTERS);
             CustomEditorTheme.enabledButton(graphics, font, Component.translatable("screen.vsie.custom_turret_editor.remove_firepoint"),
                     hierarchyX + 78, buttonsY - 21, 66, 18, managesFirepoints && definition.firepointCount > 0);
         }
@@ -797,6 +825,10 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         }
         graphics.enableScissor(propertiesX + 3, propertiesY + FLOATING_TITLE_HEIGHT + 2,
                 propertiesX + propertiesWidth - 3, propertiesY + propertiesPanelHeight() - 3);
+        graphics.drawString(font, clipped(Component.translatable("screen.vsie.custom_crafting.description"), PROPERTIES_LABEL_WIDTH - 12),
+                x, definitionDescription.getY() + 4, MUTED, false);
+        if("decoration".equals(definition.deviceType))drawButton(graphics,x,definitionDescription.getY()+ROW_HEIGHT,propertiesWidth-24,18,
+                Component.translatable("screen.vsie.custom_origin.select"),false);
         if (isSelectedBoneGroup()) {
             Component[] labels = {
                     Component.translatable("screen.vsie.custom_turret_editor.pivot"),
@@ -809,7 +841,9 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
                         x, fields[index].getY() + 4, MUTED, false);
             }
             drawPointFxControls(graphics, x);
-            int rotationActionY = propertyActionY();
+            int rotationActionY = propertyActionY()+24;
+            drawButton(graphics,x,propertyActionY(),100,18,
+                    Component.translatable("screen.vsie.custom_turret_editor.center_pivot"),false);
             graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_editor.rotate_quarter"),
                     x, rotationActionY + 4, MUTED, false);
             drawRotationButtons(graphics, x, rotationActionY);
@@ -839,7 +873,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         drawPointFxControls(graphics, x);
         int actionY = propertyActionY();
         if (definition.isGeckoAsset()) {
-            graphics.drawString(font, Component.translatable("screen.vsie.custom_gecko.read_only"), x, actionY, MUTED, false);
+            drawButton(graphics,x,actionY,100,18,Component.translatable("screen.vsie.custom_turret_editor.center_pivot"),false);
+            graphics.drawString(font, Component.translatable("screen.vsie.custom_gecko.read_only"), x, actionY+24, MUTED, false);
             graphics.disableScissor();
             drawPropertiesScrollBar(graphics);
             drawResizeHandle(graphics, propertiesX, propertiesY, propertiesWidth, propertiesPanelHeight());
@@ -891,11 +926,18 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private void drawTurretProperties(GuiGraphics graphics, int mouseX, int mouseY) {
         drawFloatingPanel(graphics, turretPropertiesX, turretPropertiesY,
                 turretPropertiesWidth, turretPropertiesPanelHeight());
-        graphics.drawString(font, Component.translatable("screen.vsie.custom_turret_editor.device_properties"),
+        graphics.drawString(font, Component.translatable("screen.vsie.custom_crafting.device_info",
+                        Component.translatable("screen.vsie.custom_turret_selector.filter."+definition.deviceType)),
                 turretPropertiesX + 7, turretPropertiesY + 6, ACCENT, false);
         drawCloseIcon(graphics, turretPropertiesX + turretPropertiesWidth - 17, turretPropertiesY + 4);
         graphics.enableScissor(turretPropertiesX + 3, turretPropertiesY + FLOATING_TITLE_HEIGHT + 2,
                 turretPropertiesX + turretPropertiesWidth - 3, turretPropertiesY + turretPropertiesPanelHeight() - 3);
+        inlineCrafting.draw(graphics);
+        drawSoundBinding(graphics);
+        if ("decoration".equals(definition.deviceType)) {
+            graphics.disableScissor();drawTurretPropertiesScrollBar(graphics);
+            drawResizeHandle(graphics,turretPropertiesX,turretPropertiesY,turretPropertiesWidth,turretPropertiesPanelHeight());return;
+        }
         if ("thruster".equals(definition.deviceType)) {
             drawTurretFieldLabel(graphics, thrusterThrust, "thruster_thrust");
             drawTurretFieldLabel(graphics, thrusterFuelRate, "thruster_fuel_rate");
@@ -938,13 +980,14 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         drawButton(graphics, turretPropertiesFieldX(), turretPropertyY(131 + fireAnimationBindShift()),
                 turretPropertiesFieldWidth(), 18,
                 Component.translatable("screen.vsie.custom_turret_editor.weapon_type." + definition.weaponType), true);
-        if ("energy".equals(definition.weaponType)) {
+        if (definition.usesBeam()) {
             drawTurretFieldLabel(graphics, energyPerTick, "energy_per_tick");
             drawTurretLabel(graphics, Component.translatable("screen.vsie.custom_turret_editor.laser_color"),
                     turretPropertyY(173 + fireAnimationBindShift()));
             drawColorButton(graphics, turretPropertiesFieldX(),
                     turretPropertyY(167 + fireAnimationBindShift()), definition.laserColor);
             drawTurretFieldLabel(graphics, laserRadius, "laser_radius");
+            if (definition.isMining()) drawTurretFieldLabel(graphics, fortuneLevel, "fortune");
         } else {
             drawTurretFieldLabel(graphics, ammoItemId, "ammo_item");
             drawTurretFieldLabel(graphics, projectileScale, "projectile_scale");
@@ -952,6 +995,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             drawTurretFieldLabel(graphics, projectileExplosionRadius, "projectile_explosion_radius");
             drawTurretFieldLabel(graphics, projectileLifetime, "projectile_lifetime");
             drawTurretFieldLabel(graphics, projectileSpeed, "projectile_speed");
+            drawTurretFieldLabel(graphics, projectilePenetration, "projectile_penetration_seconds");
             drawTurretFieldLabel(graphics, projectileFxPath, "projectile_fx");
             drawBindRow(graphics, "projectile_fx_pick", "fx_bind",
                     turretPropertyY(282 + fireAnimationBindShift()));
@@ -1121,6 +1165,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         RenderSystem.disableCull();
         if (!definition.isGeckoAsset()) drawGizmo(graphics, centerX, centerY);
         drawDeviceDirection(graphics);
+        drawFiringDirections(graphics,centerX,centerY);
         if (inspectImportantPivots) drawImportantPivots(graphics, centerX, centerY);
         graphics.flush();
         RenderSystem.enableCull();
@@ -1157,6 +1202,35 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         }
     }
 
+    /** Live authoring guides originate at every authored muzzle and are independent of the pivot-inspection toggle. */
+    private void drawFiringDirections(GuiGraphics graphics,int centerX,int centerY) {
+        if(!isWeaponLikeDefinition())return;
+        for(int index=1;index<=definition.effectiveFirepointCount();index++) {
+            var bone=definition.findBone("firepoint"+index);
+            Matrix4f pose=new Matrix4f();
+            if(bone!=null)pose=parentTransform(bone).translate(bone.position[0]+bone.pivot[0],bone.position[1]+bone.pivot[1],bone.position[2]+bone.pivot[2])
+                    .rotateZ((float)Math.toRadians(bone.rotation[2])).rotateY((float)Math.toRadians(bone.rotation[1])).rotateX((float)Math.toRadians(bone.rotation[0]));
+            if(bone==null) {
+                var root=definition.findBone("root");
+                if(root!=null)pose.translate(root.position[0],root.position[1],root.position[2])
+                        .translate(root.pivot[0],root.pivot[1],root.pivot[2])
+                        .rotateZ((float)Math.toRadians(root.rotation[2])).rotateY((float)Math.toRadians(root.rotation[1]))
+                        .rotateX((float)Math.toRadians(root.rotation[0])).scale(root.scale[0],root.scale[1],root.scale[2])
+                        .translate(-root.pivot[0],-root.pivot[1],-root.pivot[2]);
+            }
+            Vector3f start=pose.transformPosition(new Vector3f());
+            Vector3f forward=pose.transformDirection(new Vector3f(0,0,definition.isGeckoAsset()?-1:1));
+            cameraTransform().transformPosition(start);cameraTransform().transformDirection(forward);
+            Vector2f point=screenPoint(start,centerX+(int)viewPanX,centerY+(int)viewPanY);
+            Vector2f direction=new Vector2f(forward.x,-forward.y);
+            if(direction.lengthSquared()<.000001F) {graphics.renderOutline((int)point.x-4,(int)point.y-4,9,9,BARREL_FORWARD);continue;}
+            direction.normalize();Vector2f end=new Vector2f(point).add(direction.mul(42));
+            drawLine(point,end,BARREL_FORWARD,2);drawArrowHead(graphics,point,end,BARREL_FORWARD);
+            graphics.drawString(font,Component.translatable("screen.vsie.custom_turret_editor.firing_guide",index),
+                    (int)end.x+5,(int)end.y-4,BARREL_FORWARD,false);
+        }
+    }
+
     private void drawDeviceDirection(GuiGraphics graphics) {
         if ("decoration".equals(definition.deviceType)) return;
         // Mark the authored axis used by the runtime: native GeckoLib -Z, assembled OBJ +Z.
@@ -1166,15 +1240,15 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         Vector2f screenDirection = new Vector2f(forward.x, -forward.y);
         if (screenDirection.lengthSquared() > 0.0001F) screenDirection.normalize();
         int color = "thruster".equals(definition.deviceType) ? 0xFFFFAA66 : BARREL_FORWARD;
-        Vector2f origin = new Vector2f(viewportLeft + 48.0F, viewportTop + 48.0F);
+        Vector2f origin = new Vector2f((viewportLeft + viewportRight) * .5F, viewportTop + 42.0F);
         Vector2f end = new Vector2f(origin).add(screenDirection.mul(36.0F));
-        // Keep the guide within a viewport corner, separate from the editable model and axis handles.
+        // The default hierarchy covers the left corner; keep the persistent legend above the model instead.
         drawLine(origin, end, color, 1.5F);
         drawArrowHead(graphics, origin, end, color);
         Component label = Component.translatable("screen.vsie.custom_turret_editor.direction." + definition.deviceType,
                 z < 0 ? "-Z" : "+Z");
         int labelWidth = Math.min(font.width(label), viewportRight - viewportLeft - 12);
-        int labelX = viewportLeft + 6, labelY = viewportTop + 91;
+        int labelX = (viewportLeft + viewportRight - labelWidth) / 2, labelY = viewportTop + 87;
         graphics.fill(labelX - 2, labelY - 2, labelX + labelWidth + 2, labelY + 11, 0xCC272A2F);
         graphics.drawString(font, font.plainSubstrByWidth(label.getString(), Math.max(1, labelWidth)), labelX, labelY, color, false);
     }
@@ -1182,7 +1256,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private int importantPivotsButtonX() { return panelLeft + 238; }
     private int importantPivotsButtonWidth() { return Math.min(164, panelWidth - 528); }
 
-    private record PivotNote(Component heading, Component function) { }
+    private record PivotNote(Component heading, Component function, boolean warning) { }
     private record PivotLabel(Vector2f point, List<PivotNote> notes) { }
     private record PivotLabelBox(int x, int y, int width, int height) {
         boolean overlaps(PivotLabelBox other) {
@@ -1205,22 +1279,11 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
                 points.add(CustomImportantPivots.point(bone.id, pivot, role));
             }
         }
-        if (definition.isGeckoAsset() || "decoration".equals(definition.deviceType) || definition.findBone("root") == null) {
-            // Native Gecko assets mount at the model origin, unlike the OBJ semantic root-pivot anchor.
-            points.add(CustomImportantPivots.point("(0, 0, 0)", new Vector3f(), "placement_origin"));
-        }
-        if (definition.usesOriginFirepoint()) {
-            Vector3f origin = new Vector3f();
-            CustomDeviceDefinition.Bone root = definition.findBone("root");
-            if (!definition.isGeckoAsset() && root != null) {
-                Matrix4f transform = parentTransform(root).translate(root.position[0], root.position[1], root.position[2])
-                        .translate(root.pivot[0], root.pivot[1], root.pivot[2])
-                        .rotateZ((float)Math.toRadians(root.rotation[2])).rotateY((float)Math.toRadians(root.rotation[1]))
-                        .rotateX((float)Math.toRadians(root.rotation[0])).scale(root.scale[0], root.scale[1], root.scale[2])
-                        .translate(-root.pivot[0], -root.pivot[1], -root.pivot[2]);
-                transform.transformPosition(origin);
-            }
-            points.add(CustomImportantPivots.point("firepoint (0)", origin, "fallback_muzzle"));
+        if ("decoration".equals(definition.deviceType)) {
+            if (definition.findBone(definition.placementOriginBone) != null) {
+                points.add(CustomImportantPivots.point(definition.placementOriginBone,
+                        new Vector3f(com.kodu16.vsie.content.aeroie_custom.CustomDeviceAnchor.placementPivot(definition)),"placement_origin"));
+            } else points.add(CustomImportantPivots.point("(0, 0, 0)",new Vector3f(),"missing_origin"));
         }
         List<PivotLabel> groups = new ArrayList<>();
         Matrix4f camera = cameraTransform();
@@ -1237,11 +1300,11 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             // Co-located root/axes/muzzle pivots share one annotation instead of hiding each other's descriptions.
             PivotLabel group = groups.stream().filter(label -> label.point().distanceSquared(point) < 36F).findFirst().orElse(null);
             if (group == null) { group = new PivotLabel(point, new ArrayList<>()); groups.add(group); }
-            group.notes().add(new PivotNote(pivot.heading(), note));
+            group.notes().add(new PivotNote(pivot.heading(), note, pivot.warning()));
         }
         List<PivotLabelBox> occupied = new ArrayList<>();
-        int yellow = 0xFFFFD54F;
         for (PivotLabel group : groups) {
+            int yellow = group.notes().stream().anyMatch(PivotNote::warning)?0xFFFF6666:0xFFFFD54F;
             int px = Math.round(group.point().x), py = Math.round(group.point().y);
             graphics.fill(px - 4, py - 1, px + 5, py + 2, yellow);
             graphics.fill(px - 1, py - 4, px + 2, py + 5, yellow);
@@ -1300,6 +1363,11 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
                 return true;
             }
             if (inside(mouseX, mouseY, turretPropertiesToolX(), headerActionY() - 1, 24, 24)) {
+                // Reuse the X action so both closing paths clear panel focus and restore the raised button.
+                if (turretPropertiesOpen) {
+                    closeTurretProperties();
+                    return true;
+                }
                 turretPropertiesOpen = true;
                 raisePanel(FloatingPanel.TURRET_PROPERTIES);
                 updateTurretFieldVisibility();
@@ -1587,12 +1655,6 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private boolean handleHeaderClick(double mouseX, double mouseY) {
-        // The modal owns a copy; cancellation cannot change the active component's recipe or PNG.
-        if (inside(mouseX, mouseY, panelLeft + panelWidth - 122, panelTop + 8, 108, 22)) {
-            if (definition != null && applyFields(true)) minecraft.setScreen(new CustomIconRecipeScreen(this, definition,
-                    crafting -> definition.crafting = crafting));
-            return true;
-        }
         if (inside(mouseX, mouseY, panelLeft + 52, headerActionY(), 74, 22)) {
             minecraft.setScreen(new CustomLibraryScreen(this));
             return true;
@@ -1645,9 +1707,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private void createNewDefinition(String deviceType) {
         definition = CustomDeviceDefinition.createNew(nextDefinitionId(deviceType), deviceType);
         framePreviewPending = true;
-        if ("decoration".equals(deviceType)) {
-            turretPropertiesOpen = false;
-        }
+        turretPropertiesOpen = false;
         selectedBone = 0;
         hierarchyScroll = 0;
         newDefinitionMenuOpen = false;
@@ -1685,7 +1745,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         }
         if (!"decoration".equals(definition.deviceType)
                 && inside(mouseX, mouseY, hierarchyX + 6, y - 21, 66, 18)) {
-            if (!canManageFirepoints() || definition.bones.size() >= CustomDeviceDefinition.MAX_BONES) return true;
+            if (!canManageFirepoints() || definition.firepointCount >= CustomDeviceDefinition.MAX_EMITTERS) return true;
             applyFields(false);
             CustomDeviceDefinition.Bone firepoint = definition.addFirepoint();
             selectedBone = definition.bones.indexOf(firepoint);
@@ -1734,6 +1794,11 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private boolean handlePropertyButtons(double mouseX, double mouseY) {
+        if("decoration".equals(definition.deviceType) && inside(mouseX,mouseY,propertiesX+7,definitionDescription.getY()+ROW_HEIGHT,propertiesWidth-24,18)) {
+            if(applyFields(false)) {definition.placementOriginBone=selectedBone().id;
+                status=Component.translatable("screen.vsie.custom_origin.selected",selectedBone().id);}
+            return true;
+        }
         int x = propertiesX + 7;
         int y = propertyActionY();
         int actionWidth = Math.min(150, propertiesWidth - 14);
@@ -1742,9 +1807,13 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             openPointFxPicker();
             return true;
         }
-        if (definition.isGeckoAsset()) return false;
+        if (definition.isGeckoAsset()) {
+            if(inside(mouseX,mouseY,x,y,100,18)){centerPivotOnModel();return true;}
+            return false;
+        }
         if (isSelectedBoneGroup()) {
-            return handleRotationButtons(mouseX, mouseY, x, y);
+            if(inside(mouseX,mouseY,x,y,100,18)){centerPivotOnModel();return true;}
+            return handleRotationButtons(mouseX, mouseY, x, y+24);
         }
         if (inside(mouseX, mouseY, x, y, actionWidth, 18)) {
             minecraft.setScreen(new CustomDeviceAssetPackageScreen(definition.deviceType, this::selectAssetPackage, this));
@@ -1782,6 +1851,18 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private boolean handleTurretPropertyClick(double mouseX, double mouseY) {
+        if(insideTurretPropertiesContent(mouseX,mouseY) && inlineCrafting.click(mouseX,mouseY)) {positionTurretPropertyFields();return true;}
+        if("decoration".equals(definition.deviceType))return false;
+        if (turretPropertiesOpen && insideTurretPropertiesContent(mouseX, mouseY)
+                && inside(mouseX, mouseY, turretPropertiesFieldX(), soundBindingY(), turretPropertiesFieldWidth(), 20)) {
+            if (!applyFields(false)) return true;
+            minecraft.setScreen(new CustomSoundSelectScreen(value -> {
+                if ("thruster".equals(definition.deviceType)) definition.workSound = value;
+                else definition.fireSound = value;
+                minecraft.setScreen(this);
+            }, () -> minecraft.setScreen(this)));
+            return true;
+        }
         if (!turretPropertiesOpen) {
             return false;
         }
@@ -1790,6 +1871,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             if (!"turret".equals(definition.deviceType)) {
                 return false;
             }
+            if (definition.isMining()) return true;
             int index = CustomDeviceDefinition.TURRET_TYPES.indexOf(definition.turretType);
             definition.turretType = CustomDeviceDefinition.TURRET_TYPES.get(
                     (index + 1) % CustomDeviceDefinition.TURRET_TYPES.size());
@@ -1809,12 +1891,21 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         }
         if (inside(mouseX, mouseY, turretPropertiesFieldX(), turretPropertyY(131 + fireAnimationBindShift()),
                 turretPropertiesFieldWidth(), 18)) {
-            definition.weaponType = "energy".equals(definition.weaponType) ? "projectile" : "energy";
+            // Select the matching mining variant for this device.
+            definition.weaponType = switch (definition.weaponType) {
+                case "energy" -> "projectile";
+                case "projectile" -> "weapon".equals(definition.deviceType) ? "mining_weapon" : "mining_turret";
+                default -> "energy";
+            };
+            if ("mining_turret".equals(definition.weaponType)) {
+                definition.turretType = "heavyturret";
+                if (hudShortName.getValue().isBlank()) hudShortName.setValue("MIN");
+            }
             updateTurretFieldVisibility();
             clampFloatingPanels();
             return true;
         }
-        if ("energy".equals(definition.weaponType)
+        if (definition.usesBeam()
                 && inside(mouseX, mouseY, turretPropertiesFieldX(), turretPropertyY(167 + fireAnimationBindShift()),
                 turretPropertiesFieldWidth(), 18)) {
             minecraft.setScreen(new CustomTurretColorScreen(definition.laserColor, color -> {
@@ -1823,7 +1914,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             }, this));
             return true;
         }
-        if (isWeaponLikeDefinition() && !"energy".equals(definition.weaponType)
+        if (isWeaponLikeDefinition() && !definition.usesBeam()
                 && insideBindButton(mouseX, mouseY, turretPropertyY(318 + fireAnimationBindShift() + projectileFxBindShift()))) {
             applyFields(false);
             minecraft.setScreen(new CustomProjectileModelScreen(this, definition.deviceType, definition.projectileModel, model -> {
@@ -1831,7 +1922,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
             }));
             return true;
         }
-        if (isWeaponLikeDefinition() && !"energy".equals(definition.weaponType)
+        if (isWeaponLikeDefinition() && !definition.usesBeam()
                 && insideBindButton(mouseX, mouseY, turretPropertyY(282 + fireAnimationBindShift()))) {
             openProjectileFxPicker();
             return true;
@@ -1860,13 +1951,35 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private void centerPivotOnModel() {
         applyFields(false);
         CustomDeviceDefinition.Bone bone = selectedBone();
-        Vector3f center = CustomDeviceAssetCache.modelCenter(definition.deviceType, bone.model);
+        boolean group=definition.isGeckoAsset() || isSelectedBoneGroup() || definition.bones.stream().anyMatch(child->bone.id.equals(child.parent));
+        Vector3f center;
+        if(group) {
+            Matrix4f localFromModel=parentTransform(bone).translate(bone.position[0],bone.position[1],bone.position[2])
+                    .translate(bone.pivot[0],bone.pivot[1],bone.pivot[2])
+                    .rotateZ((float)Math.toRadians(bone.rotation[2])).rotateY((float)Math.toRadians(bone.rotation[1]))
+                    .rotateX((float)Math.toRadians(bone.rotation[0])).scale(bone.scale[0],bone.scale[1],bone.scale[2])
+                    .translate(-bone.pivot[0],-bone.pivot[1],-bone.pivot[2]).invert();
+            center=CustomDevicePreviewFraming.groupCenter(definition,bone.id,localFromModel);
+            if(center==null) {
+                Vector3f min=new Vector3f(Float.POSITIVE_INFINITY),max=new Vector3f(Float.NEGATIVE_INFINITY);
+                for(var child:definition.bones)if(child!=bone && isDescendant(child,bone.id)) {
+                    var point=parentTransform(child).transformPosition(new Vector3f(child.position[0]+child.pivot[0],child.position[1]+child.pivot[1],child.position[2]+child.pivot[2]));
+                    localFromModel.transformPosition(point);min.min(point);max.max(point);
+                }
+                if(Float.isFinite(min.x))center=min.add(max).mul(.5F);
+            }
+        } else center=CustomDeviceAssetCache.modelCenter(definition.deviceType,bone.model);
         if (center == null) {
             status = Component.translatable("screen.vsie.custom_turret_editor.center_pivot_unavailable");
             return;
         }
         // Function: the OBJ-local AABB center becomes the GeckoLib pivot retained in the definition.
-        bone.pivot = new float[]{center.x, center.y, center.z};
+        // Moving a group pivot must preserve the combined geometry and child placement.
+        if(group) {
+            if(definition.isGeckoAsset())bone.nativePivotOverride=true;
+            for(int axis=0;axis<3;axis++)CustomTurretPivotEdit.movePivotKeepingGeometryStable(bone,axis,center.get(axis)-bone.pivot[axis]);
+        } else bone.pivot = new float[]{center.x, center.y, center.z};
+        for(int axis=0;axis<3;axis++)position[axis].setValue(format(bone.position[axis]));
         for (int axis = 0; axis < 3; axis++) {
             pivot[axis].setValue(format(bone.pivot[axis]));
         }
@@ -1953,6 +2066,9 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         try {
             definition.id = CustomDeviceStorage.definitionId(fileName);
             CustomDeviceStorage.saveDefinition(definition, folderPath, fileName);
+            // Distinguish local saving from the server acknowledgment that arrives after publishing.
+            if (minecraft.player != null) minecraft.player.displayClientMessage(Component.translatable(
+                    "message.vsie.server_library.uploading", definition.name).withStyle(net.minecraft.ChatFormatting.AQUA), false);
             // The server persists its own trusted recipe; ordinary crafting never uploads a definition.
             com.kodu16.vsie.registries.ModNetworking.sendToServer(
                     new com.kodu16.vsie.network.aeroie_custom.CustomCraftingPackets.Publish(definition.toJson()));
@@ -2000,9 +2116,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     private void loadDefinition(CustomDeviceDefinition loaded) {
         definition = loaded.copy();
         framePreviewPending = true;
-        if ("decoration".equals(definition.deviceType)) {
-            turretPropertiesOpen = false;
-        }
+        turretPropertiesOpen = false;
         selectedBone = 0;
         hierarchyScroll = 0;
         savedDefinitions = CustomDeviceStorage.loadAllDefinitions();
@@ -2019,6 +2133,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         }
         CustomDeviceDefinition.Bone removed = selectedBone();
         String replacementParent = removed.parent;
+        // Deleting the selected origin bone restores the unassigned model-space origin immediately.
+        if(removed.id.equals(definition.placementOriginBone))definition.placementOriginBone="";
         definition.bones.remove(selectedBone);
         for (CustomDeviceDefinition.Bone bone : definition.bones) {
             if (removed.id.equals(bone.parent)) {
@@ -2155,6 +2271,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
 
     private void positionTurretPropertyFields() {
         clampTurretPropertiesScroll();
+        if(inlineCrafting!=null)inlineCrafting.layout(turretPropertiesX+7,
+                turretPropertiesY+baseDeviceInfoHeight()-turretPropertiesScroll,turretPropertiesWidth-24,turretPropertiesOpen&&definition!=null);
         int x = turretPropertiesFieldX();
         int width = turretPropertiesFieldWidth();
         moveField(fireCooldown, x, turretPropertyY(44), width);
@@ -2162,6 +2280,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         moveField(rotationSpeed, x, turretPropertyY(80), width);
         moveField(fireAnimationPath, x, turretPropertyY(98), width);
         moveField(fireAnimationName, x, turretPropertyY(116 + fireAnimationBindShift()), width);
+        moveField(fortuneLevel, x, turretPropertyY(206 + fireAnimationBindShift()), width);
         moveField(energyPerTick, x, turretPropertyY(152 + fireAnimationBindShift()), width);
         moveField(laserRadius, x, turretPropertyY(188 + fireAnimationBindShift()), width);
         moveField(ammoItemId, x, turretPropertyY(152 + fireAnimationBindShift()), width);
@@ -2170,6 +2289,8 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         moveField(projectileExplosionRadius, x, turretPropertyY(206 + fireAnimationBindShift()), width);
         moveField(projectileLifetime, x, turretPropertyY(224 + fireAnimationBindShift()), width);
         moveField(projectileSpeed, x, turretPropertyY(242 + fireAnimationBindShift()), width);
+        // Insert one complete row immediately below speed, before the projectile FX section.
+        moveField(projectilePenetration, x, turretPropertyY(242 + fireAnimationBindShift()) + ROW_HEIGHT, width);
         moveField(projectileFxPath, x, turretPropertyY(260 + fireAnimationBindShift()), width);
         moveField(projectileFxScale, x,
                 turretPropertyY(278 + fireAnimationBindShift() + projectileFxBindShift()), width / 3 - 6);
@@ -2196,6 +2317,9 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private int turretPropertyY(int contentY) {
+        // Move FX/model/volley rows together, keeping their buttons and hit boxes aligned below penetration.
+        if (definition != null && isWeaponLikeDefinition() && !definition.usesBeam()
+                && contentY >= 260 + fireAnimationBindShift()) contentY += 18;
         // Leave a six-pixel gap after the animation picker before the following form rows.
         if (isWeaponLikeDefinition() && contentY >= 131 + fireAnimationBindShift()) contentY += 6;
         return turretPropertiesY + spacedTurretRow(contentY) - turretPropertiesScroll;
@@ -2211,21 +2335,45 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private int projectileFxBindShift() {
-        return definition != null && isWeaponLikeDefinition() && !"energy".equals(definition.weaponType) ? 30 : 0;
+        return definition != null && isWeaponLikeDefinition() && !definition.usesBeam() ? 30 : 0;
     }
 
     private int turretPropertiesContentHeight() {
+        return baseDeviceInfoHeight()+(inlineCrafting==null?0:inlineCrafting.height());
+    }
+
+    // Keep sound selection above the inline crafting section for every supported device type.
+    private int baseDeviceInfoHeight() {
+        return legacyDeviceInfoHeight() + (definition != null && !"decoration".equals(definition.deviceType) ? 48 : 0);
+    }
+
+    private int soundBindingY() {
+        return turretPropertiesY + baseDeviceInfoHeight() - 40 - turretPropertiesScroll;
+    }
+
+    private void drawSoundBinding(GuiGraphics graphics) {
+        if (definition == null || "decoration".equals(definition.deviceType)) return;
+        boolean thruster = "thruster".equals(definition.deviceType);
+        drawTurretLabel(graphics, Component.translatable("screen.vsie.custom_sound." + (thruster ? "work" : "fire")), soundBindingY() + 6);
+        String selected = thruster ? definition.workSound : definition.fireSound;
+        Component text = selected.isBlank() ? Component.translatable("screen.vsie.custom_sound.select")
+                : Component.literal(font.plainSubstrByWidth(selected, Math.max(20, turretPropertiesFieldWidth() - 12)));
+        drawButton(graphics, turretPropertiesFieldX(), soundBindingY(), turretPropertiesFieldWidth(), 20, text, true);
+    }
+
+    private int legacyDeviceInfoHeight() {
         if (definition == null) {
             return FLOATING_TITLE_HEIGHT;
         }
+        if ("decoration".equals(definition.deviceType)) return 32;
         if ("thruster".equals(definition.deviceType)) {
             return spacedTurretRow(196);
         }
-        if ("energy".equals(definition.weaponType)) {
-            return spacedTurretRow(218 + fireAnimationBindShift());
+        if (definition.usesBeam()) {
+            return spacedTurretRow((definition.isMining() ? 236 : 218) + fireAnimationBindShift());
         }
         // Include the model-binding row, keeping the volley interval below it.
-        return spacedTurretRow((definition.firepointCount > 1 ? 370 : 356)
+        return spacedTurretRow((definition.firepointCount > 1 ? 388 : 374)
                 + fireAnimationBindShift() + projectileFxBindShift() + 6);
     }
 
@@ -2392,7 +2540,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
                 continue;
             }
             boolean visible = propertyPanelVisible
-                    && (groupTransformOnly ? isGroupTransformField(field) || pointFx && isPointFxField(field)
+                    && (groupTransformOnly ? field == definitionDescription || isGroupTransformField(field) || pointFx && isPointFxField(field)
                     : !isPointFxField(field) || pointFx);
             field.visible = visible;
             if (!visible) {
@@ -2440,11 +2588,11 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private boolean isTurretPropertyField(EditBox field) {
-        return field == fireCooldown || field == hudShortName || field == rotationSpeed
+        return (inlineCrafting!=null && inlineCrafting.contains(field)) || field == fireCooldown || field == hudShortName || field == rotationSpeed
                 || field == fireAnimationPath || field == fireAnimationName
-                || field == energyPerTick || field == laserRadius
+                || field == fortuneLevel || field == energyPerTick || field == laserRadius
                 || field == ammoItemId || field == projectileScale || field == projectileDamage
-                || field == projectileExplosionRadius || field == projectileLifetime || field == projectileSpeed
+                || field == projectileExplosionRadius || field == projectileLifetime || field == projectileSpeed || field == projectilePenetration
                 || field == projectileFxPath || field == projectileFxScale
                 || field == projectileFxRotation[0] || field == projectileFxRotation[1] || field == projectileFxRotation[2]
                 || field == firepointInterval || field == thrusterThrust || field == thrusterFuelRate
@@ -2452,7 +2600,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
     }
 
     private void updateTurretFieldVisibility() {
-        boolean energy = definition != null && "energy".equals(definition.weaponType);
+        boolean energy = definition != null && definition.usesBeam();
         boolean thruster = definition != null && "thruster".equals(definition.deviceType);
         boolean weaponLike = definition != null
                 && ("weapon".equals(definition.deviceType) || "turret".equals(definition.deviceType));
@@ -2462,6 +2610,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         rotationSpeed.visible = turretPropertiesOpen && turret;
         fireAnimationPath.visible = turretPropertiesOpen && weaponLike;
         fireAnimationName.visible = turretPropertiesOpen && weaponLike && !definition.fireAnimation.isBlank();
+        fortuneLevel.visible = turretPropertiesOpen && weaponLike && definition != null && definition.isMining();
         energyPerTick.visible = turretPropertiesOpen && weaponLike && energy;
         laserRadius.visible = turretPropertiesOpen && weaponLike && energy;
         ammoItemId.visible = turretPropertiesOpen && weaponLike && !energy;
@@ -2470,6 +2619,7 @@ public final class CustomDeviceEditorScreen extends CrispScreen {
         projectileExplosionRadius.visible = turretPropertiesOpen && weaponLike && !energy;
         projectileLifetime.visible = turretPropertiesOpen && weaponLike && !energy;
         projectileSpeed.visible = turretPropertiesOpen && weaponLike && !energy;
+        projectilePenetration.visible = turretPropertiesOpen && weaponLike && !energy;
         projectileFxPath.visible = turretPropertiesOpen && weaponLike && !energy;
         projectileFxScale.visible = turretPropertiesOpen && weaponLike && !energy;
         for (EditBox field : projectileFxRotation) {

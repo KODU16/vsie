@@ -1,0 +1,28 @@
+{
+  "name": "01 · Tools and Permissions",
+  "icon": "vsie:custom_turret_terminal",
+  "category": "vsie:custom_system",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "The Five-in-One Wheel",
+      "text": "The creative inventory holds a single Custom Terminal. Hold the terminal or any custom tool and hold Alt to open the circular wheel; hover or scroll to pick, and release Alt to switch. Left-click confirms early; right-click or Esc cancels. The key can be rebound in Controls.$(br2)The five forms are: Custom Terminal, Custom Device Placer, Region OBJ Export Tool, Local Structure Creator, and Local Structure Symmetry Tool."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Switching and Retained State",
+      "text": "The server confirms each switch and replaces only the held tool — no extra item is granted. The placer's selected model, the exporter's selection, and the local-structure selection are each retained, so switching back resumes where you left off. Structure creation and symmetry share one selection.$(br2)Tools already present in older saves also work with the wheel. While seated at a Control Seat, Alt keeps its camera-lock function and the wheel does not open."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Permissions",
+      "text": "The Custom Terminal, the placer, the editor, and the Icon and Recipe panel all require permission level 2 (operator). Ordinary players cannot change definitions, but they can craft, place, and use finished parts.$(br2)The Region OBJ Export Tool and the local-structure tools need no permission."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Folder Filtering",
+      "text": "The editor's load list and the placer's selector show only folders that contain valid definitions with readable model resources. Tick Show non-AeroIE custom components to reveal loose OBJ folders and other caches, which may not be placeable as devices.$(br2)Entries carry a localized type prefix: red [weapon], blue [thruster], green [turret], white [decoration]."
+    }
+  ]
+}

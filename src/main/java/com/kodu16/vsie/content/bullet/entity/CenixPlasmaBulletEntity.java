@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.bullet.entity;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.content.bullet.BulletData;
 import com.kodu16.vsie.network.fx.FxPositionS2CPacket;
@@ -14,7 +16,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 public class CenixPlasmaBulletEntity extends AbstractBulletEntity {
-    public static final double SPEED = 30.0D;
+    public static final double SPEED = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_SPEED;
     private static final double BLOCK_BREAK_RADIUS = 10.0D;
     private static final float BLOCK_BREAK_TNT_CHANCE = 0.0F;
     private static final ResourceLocation CENIX_PLASMA_BULLET_HIT_FX = ResourceLocation.fromNamespaceAndPath("vsie", "cenix_plasma_bullet_hit");
@@ -55,16 +57,10 @@ public class CenixPlasmaBulletEntity extends AbstractBulletEntity {
     protected void onHitBlock(BlockHitResult result) {
         if (level() instanceof ServerLevel serverLevel) {
             // Function: plasma bullets break a sphere centered on the exact impact point before the impact FX plays.
-            destroyBlocksInSphere(serverLevel, result.getLocation(), getBlockBreakRadius());
-            serverLevel.explode(
-                    this,
-                    result.getLocation().x,
-                    result.getLocation().y,
-                    result.getLocation().z,
-                    3.0F,
-                    false,
-                    Level.ExplosionInteraction.NONE
-            );
+            // Terrain damage and the entity shockwave have independent radii.
+            var profile = CombatDamage.bullet(this);
+            if (profile.blocks()) destroyBlocksInSphere(serverLevel, result.getLocation(), profile.size(getBlockBreakRadius()));
+            profile.blast(serverLevel,this,result.getLocation(),3);
             // Function: impact uses the dedicated hit FX once at the exact block-hit position.
             ModNetworking.sendToAll(new FxPositionS2CPacket(
                     CENIX_PLASMA_BULLET_HIT_FX,

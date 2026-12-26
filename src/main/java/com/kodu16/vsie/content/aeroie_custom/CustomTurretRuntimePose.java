@@ -73,11 +73,12 @@ public final class CustomTurretRuntimePose {
             float delta = angularDelta(current, target);
             if (delta == 0) return current;
             double speed = Float.isFinite(speedPerTick) && speedPerTick > 0 ? speedPerTick : Math.PI;
-            // Scale response by travel time, not a fixed angular threshold or a fraction applied once per frame.
-            double travel = Math.min(1.0, Math.abs((double)delta) / speed);
-            double response = Math.max(0.000001, travel * 0.35);
-            double gain = -Math.expm1(-elapsed / response);
-            current = wrapRadians((float)(current + delta * gain));
+            // A fixed 75 ms response bridges 20 Hz packets; tiny deltas must not collapse the response to zero.
+            double gain = -Math.expm1(-elapsed / 1.5);
+            double step = delta * gain;
+            double maximumStep = speed * elapsed;
+            step = Math.max(-maximumStep, Math.min(maximumStep, step));
+            current = wrapRadians((float)(current + step));
             return current;
         }
     }

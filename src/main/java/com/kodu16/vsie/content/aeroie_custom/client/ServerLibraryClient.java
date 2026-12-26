@@ -24,8 +24,20 @@ public final class ServerLibraryClient {
     private static volatile Pending pending;
     private static final class Pending {
         final Connection connection;final String hash;final int size;
+        final String address;final Path folder;
         int received;Path temporary;OutputStream stream;
-        Pending(Connection connection,String hash,int size){this.connection=connection;this.hash=hash;this.size=size;}
+        Pending(Connection connection,String hash,int size){
+            this.connection=connection;this.hash=hash;this.size=size;
+            // Use the resolved endpoint, including its port, rather than a user-editable server-list name.
+            var remote=connection.getRemoteAddress();
+            if(remote instanceof java.net.InetSocketAddress socket) {
+                String ip=socket.getAddress()==null?socket.getHostString():socket.getAddress().getHostAddress();
+                address=ip.toLowerCase(java.util.Locale.ROOT)+":"+socket.getPort();
+            } else address=String.valueOf(remote);
+            String label=address.replaceAll("[^a-zA-Z0-9._-]","_");
+            String identity=java.util.UUID.nameUUIDFromBytes(address.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            folder=ServerLibraryArchive.cache().resolve("client").resolve("server_"+label+"_"+identity);
+        }
     }
     private ServerLibraryClient(){ }
     private static boolean current(Pending item) {
@@ -36,22 +48,27 @@ public final class ServerLibraryClient {
         try{IO.execute(task);}catch(RejectedExecutionException error){fail(item,error);}
     }
     public static void offer(ServerLibraryPackets.Offer offer,Connection connection) {
+        // ReplayAssets owns the recorded archive; replay connections cannot answer a new request.
+        if (com.kodu16.vsie.integration.replay.ReplayAssets.active()) return;
         var listener=Minecraft.getInstance().getConnection();
         if(listener==null || listener.getConnection()!=connection || !connection.isConnected())return;
         if(!offer.hash().matches("[a-f0-9]{64}") || offer.size()<1 || offer.size()>ServerLibraryArchive.MAX_BYTES)return;
         Pending old=pending,item=new Pending(connection,offer.hash(),offer.size());pending=item;
+        // Announce cache verification as well as downloads so every synchronization has a visible start.
+        message("receiving");
         submit(item,() -> {
             close(old);
             if(!current(item))return;
             try {
-                Path folder=ServerLibraryArchive.cache().resolve("client");Files.createDirectories(folder);
+                Path folder=item.folder;Files.createDirectories(folder);
+                Files.writeString(folder.resolve("address.txt"),item.address,java.nio.charset.StandardCharsets.UTF_8);
                 Path cached=folder.resolve(item.hash+".zip");
                 if(Files.isRegularFile(cached) && Files.size(cached)==item.size && ServerLibraryArchive.hash(cached).equals(item.hash)) {
-                    Path root=ServerLibraryArchive.install(cached,item.hash);activate(item,root,cached);return;
+                    Path root=ServerLibraryArchive.install(cached,item.hash,item.folder);activate(item,root,cached);return;
                 }
                 item.temporary=Files.createTempFile(folder,"download-",".part");item.stream=Files.newOutputStream(item.temporary);
                 Minecraft.getInstance().execute(() -> {
-                    if(current(item)){message("receiving");ModNetworking.sendToServer(new ServerLibraryPackets.Request(item.hash));}
+                    if(current(item)){ModNetworking.sendToServer(new ServerLibraryPackets.Request(item.hash));}
                 });
             }catch(IOException|RuntimeException error){fail(item,error);}
         });
@@ -74,7 +91,7 @@ public final class ServerLibraryClient {
                     throw new IOException("Custom library checksum mismatch");
                 Path target=item.temporary.getParent().resolve(item.hash+".zip");
                 Files.move(item.temporary,target,StandardCopyOption.REPLACE_EXISTING);item.temporary=null;
-                Path root=ServerLibraryArchive.install(target,item.hash);activate(item,root,target);
+                Path root=ServerLibraryArchive.install(target,item.hash,item.folder);activate(item,root,target);
             }catch(IOException|RuntimeException error){fail(item,error);}
         });
     }
@@ -82,18 +99,53 @@ public final class ServerLibraryClient {
         Minecraft mc=Minecraft.getInstance();mc.execute(() -> {
             if(!current(item))return;
             // Publish roots only after all bytes, hashes, paths and extracted files have been verified.
-            ServerLibraryMirror.activate(root,zip);CustomDeviceAssetCache.invalidateMeshes();CustomDeviceAssetCache.invalidateBlueprintMaterials();
-            mc.reloadResourcePacks().whenComplete((unused,error) -> mc.execute(() -> {
-                if(!current(item))return;
-                if(error!=null){fail(item,error);return;}
+            // Integrated clients must author into the same library that their server validates during placement.
+            ServerLibraryMirror.activate(mc.hasSingleplayerServer()?null:root,zip);
+            CustomLibraryPacks.rememberServerPack(item.address,item.hash,item.folder);
+            CustomDeviceAssetCache.invalidateMeshes();CustomDeviceAssetCache.invalidateBlueprintMaterials();
+            Runnable ready=() -> {
                 // Existing browsers remeasure the newly available OBJ or native GeckoLib geometry.
                 if(mc.screen instanceof CustomCraftingScreen screen)screen.serverAssetsReady();
                 else if(mc.screen instanceof CustomDeviceSelectorScreen || mc.screen instanceof CustomDeviceEditorScreen)
                     mc.screen.resize(mc,mc.screen.width,mc.screen.height);
                 message("ready");
+                // Only a successfully mounted replacement may retire the previous version for this IP.
+                submit(item,() -> prunePrevious(item));
+            };
+            // Rejoining a server whose unchanged library is still mounted needs no second reload.
+            if(CustomLibraryPacks.sameServerPack(zip,CustomLibraryPacks.loadedServerPack())) {
+                com.mojang.logging.LogUtils.getLogger().info("AeroIE reused loaded server library {} for {}",item.hash,item.address);
+                ready.run();return;
+            }
+            com.mojang.logging.LogUtils.getLogger().info("AeroIE reloading resources for server library {} from {}",item.hash,item.address);
+            mc.reloadResourcePacks().whenComplete((unused,error) -> mc.execute(() -> {
+                if(!current(item))return;
+                if(error!=null){fail(item,error);return;}
+                ready.run();
             }));
         });
     }
+    private static void prunePrevious(Pending item) {
+        if(!current(item))return;
+        Path folder=item.folder.toAbsolutePath().normalize();
+        Path base=ServerLibraryArchive.cache().resolve("client");
+        if(!folder.startsWith(base) || folder.equals(base))return;
+        try(var entries=Files.list(folder)) {
+            for(Path entry:entries.toList()) {
+                String name=entry.getFileName().toString();
+                // Delete only owned hash versions, never address metadata, unrelated files or another server's folder.
+                if(!name.matches("[a-f0-9]{64}(\\.zip)?") || name.equals(item.hash) || name.equals(item.hash+".zip"))continue;
+                Path target=entry.toAbsolutePath().normalize();
+                if(!target.startsWith(folder) || !target.getParent().equals(folder) || Files.isSymbolicLink(target))continue;
+                try(var paths=Files.walk(target)) {
+                    for(Path path:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.deleteIfExists(path);
+                }
+            }
+        } catch(IOException error) {
+            com.mojang.logging.LogUtils.getLogger().warn("Cannot retire previous AeroIE cache for {}",item.address,error);
+        }
+    }
+
     private static void fail(Pending item,Throwable error) {
         Minecraft.getInstance().execute(() -> {
             if(!current(item))return;pending=null;message("failed");
@@ -110,13 +162,13 @@ public final class ServerLibraryClient {
     }
     private static void message(String key) {
         var player=Minecraft.getInstance().player;
-        if(player!=null)player.displayClientMessage(Component.translatable("message.vsie.server_library."+key),false);
+        if(player!=null)player.displayClientMessage(Component.translatable("message.vsie.server_library."+key).withStyle(net.minecraft.ChatFormatting.AQUA),false);
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        Pending old=pending;pending=null;boolean mounted=ServerLibraryMirror.pack()!=null;ServerLibraryMirror.clear();
+        Pending old=pending;pending=null;ServerLibraryMirror.clear();
         try{IO.execute(() -> close(old));}catch(RejectedExecutionException ignored){ }
-        // Return to local resources without deleting validated cache files or the player's own libraries.
+        // Return to local resources without forcing a reload on disconnect; the next activation
+        // or any vanilla reload rebuilds the pack list without the server library.
         CustomDeviceAssetCache.invalidateMeshes();
-        if(mounted)Minecraft.getInstance().reloadResourcePacks();
     }
 }

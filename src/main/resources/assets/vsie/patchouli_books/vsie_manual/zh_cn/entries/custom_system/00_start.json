@@ -1,28 +1,23 @@
 {
-  "name": "00 · 开始制作你的自定义部件",
+  "name": "00 · 从这里开始",
   "icon": "minecraft:compass",
   "category": "vsie:custom_system",
   "sortnum": 0,
   "pages": [
     {
       "type": "patchouli:text",
-      "title": "什么是自定义部件",
-      "text": "AeroIE允许你在世界中用方块搭建一个结构，并且把它变成一个炮塔/武器/推进器，或者单纯的装饰部件，当然，也支持你单独导入自己用blockbench制作好的geckolib模型"
+      "title": "自定义部件是什么",
+      "text": "AeroIE 的自定义部件，是你在世界里亲手搭建、或从 Blockbench 导入的炮塔、武器、推进器与装饰。它们不只是换了外观的方块：放到船上后功能与自带部件一致，同样接控制椅、吃能量或弹药、进武器通道。$(br2)一共四种类型：炮塔（turret）、武器（weapon）、推进器（thruster）、装饰（decoration）。"
     },
     {
       "type": "patchouli:text",
-      "title": "自定义部件的功能",
-      "text": "炮塔/武器/推进器功能与自带部件完全相同，装饰则可以被缩放和旋转，从而有更多灵活性"
+      "title": "两条制作路线",
+      "text": "路线一：在世界里用方块搭好外形，用区域 OBJ 导出工具导出为 OBJ 模型包。上手最快，适合把现成建筑改造成部件。$(br2)路线二：在 Blockbench 做好 GeckoLib 模型，导出 .geo.json 后直接导入。保留原始骨骼与动画，适合精修外形或需要开火动画的部件。$(br2)只想要任意缩放、旋转、组合结构的外观件，选装饰；已经做好外部geckolib模型的情况下，走 GeckoLib。"
     },
     {
       "type": "patchouli:text",
-      "title": "世界结构导出",
-      "text": "新手推荐：工具与资源 → 新建设备 → 模型与变换 → 骨骼 → 对应设备参数 → 保存与放置。"
-    },
-    {
-      "type": "patchouli:text",
-      "title": "geckolib模型导入",
-      "text": "已有 Blockbench 原生模型可走 GeckoLib 导入路线。只想做外观，请选“装饰”；想保留已有骨骼和动画，优先使用 GeckoLib。"
+      "title": "推荐阅读顺序",
+      "text": "工具与权限 → 资源准备 → 新建部件 → 位置与枢轴 → 骨骼与发射点 →（GeckoLib 导入）→ 对应设备的参数 → 动画与特效 → 保存与放置 → 合成量产 → 打包分享。$(br2)第一次做，建议先用「装饰」把「建模型—绑骨骼—保存—放置」走通一遍，再换炮塔。"
     }
   ]
 }

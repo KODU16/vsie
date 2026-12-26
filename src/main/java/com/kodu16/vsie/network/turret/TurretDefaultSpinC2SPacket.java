@@ -93,6 +93,7 @@ public class TurretDefaultSpinC2SPacket implements CustomPacketPayload {
                 return;
             }
 
+            if (turret.isEnemyControlled()) return;
             LOGGER.info("[AeroIE Rotation] default request accepted dimension={} pos={} type={} degrees=[{},{}]",
                     level.dimension().location(), pkt.pos, turret.getClass().getSimpleName(), pkt.defaultspinx, pkt.defaultspiny);
             turret.modifydefaultspin(pkt.defaultspinx, pkt.defaultspiny);

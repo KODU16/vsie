@@ -19,4 +19,16 @@ public final class EnemyPropulsion {
         if (length > limit) delta.mul(limit / length);
         return delta;
     }
+
+    /** Combat skips cruise response smoothing but still respects the configured final acceleration ceiling. */
+    public static Vector3d boundedDelta(Vector3dc current, Vector3dc requested, double maxSpeed,
+                                        double acceleration, double seconds, boolean accelerationUnlocked) {
+        if (!accelerationUnlocked) return boundedDelta(current, requested, acceleration, seconds);
+        // Lost propulsion still prevents impulses, and skills retain the world-speed ceiling.
+        if (!(acceleration > 0) || !(seconds > 0)) return new Vector3d();
+        Vector3d next = new Vector3d(requested);
+        double length = next.length();
+        if (length > maxSpeed) next.mul(Math.max(0, maxSpeed) / length);
+        return boundedDelta(current, next, acceleration, seconds);
+    }
 }

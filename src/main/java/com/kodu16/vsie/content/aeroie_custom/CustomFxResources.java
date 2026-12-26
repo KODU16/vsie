@@ -89,6 +89,7 @@ public final class CustomFxResources {
             Path root = ensureRoot();
             try (Stream<Path> files = Files.walk(root, MAX_SCAN_DEPTH)) {
                 return files.filter(Files::isRegularFile)
+                        .filter(path -> !CustomDeviceStorage.isLibraryPath(root.relativize(path)))
                         .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".fx"))
                         .sorted(Comparator.comparing(Path::toString, String.CASE_INSENSITIVE_ORDER))
                         .map(root::relativize)

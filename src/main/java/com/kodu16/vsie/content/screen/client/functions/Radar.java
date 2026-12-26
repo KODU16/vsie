@@ -1,6 +1,7 @@
 package com.kodu16.vsie.content.screen.client.functions;
 
 import com.kodu16.vsie.content.controlseat.functions.WorldMarkerPainter;
+import com.kodu16.vsie.content.controlseat.functions.ShipRadarContacts;
 import com.kodu16.vsie.content.screen.AbstractScreenBlockEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.gui.Font;
@@ -15,7 +16,6 @@ public class Radar {
     private static final int RADAR_COLOR_ALLY = 0xFF55FF55;
     private static final int RADAR_COLOR_LOCKED_ENEMY = 0xFFFFFF55;
     private static final int RADAR_COLOR_SELF = 0xFF33FFAA;
-    private static final double RADAR_RANGE_METERS = 512.0D;
     private static final float RADAR_SELF_MARKER_HALF_SIZE = 0.02f;
     private static final float RADAR_TARGET_MARKER_HALF_SIZE = 0.02f;
     private static final float RADAR_TEXT_SCALE = 0.005f;
@@ -43,6 +43,8 @@ public class Radar {
         }
 
         Vector3d seatWorldPos = screen.getRadarControlSeatWorldPos();
+        // Fit every received contact while retaining a useful minimum range for close formations.
+        double radarRange = ShipRadarContacts.screenRange(shipsData, seatWorldPos);
         for (Map.Entry<String, Object> entry : shipsData.entrySet()) {
             if (!(entry.getValue() instanceof Map<?, ?> rawMap)) {
                 continue;
@@ -50,23 +52,21 @@ public class Radar {
 
             @SuppressWarnings("unchecked")
             Map<String, Object> shipData = (Map<String, Object>) rawMap;
-            double shipX = toDouble(shipData.get("x"));
-            double shipZ = toDouble(shipData.get("z"));
+            var position = ShipRadarContacts.snapshotPosition(shipData);
+            if (position == null) continue;
+            double shipX = position.x;
+            double shipZ = position.z;
             double dx = shipX - seatWorldPos.x;
             double dz = shipZ - seatWorldPos.z;
-            double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-            if (horizontalDistance > RADAR_RANGE_METERS) {
-                continue;
-            }
-
-            // Function: project the world-space XZ delta into the flat radar plane.
-            float px = (float) (dx / RADAR_RANGE_METERS * 2.0);
-            float py = (float) (dz / RADAR_RANGE_METERS * 2.0);
+            var point = ShipRadarContacts.project(dx, dz, radarRange, SCREEN_HALF_EXTENT - RADAR_TARGET_MARKER_HALF_SIZE);
+            float px = (float) point.x();
+            float py = (float) point.y();
             if (!isInsideScreenPlane(px, py)) {
                 continue;
             }
             String slug = stringValue(shipData.get("slug"));
-            int radarColor = radarColor(screen, slug);
+            int radarColor = com.kodu16.vsie.foundation.EnemyWreckState.isWreck(shipData)
+                    ? com.kodu16.vsie.foundation.EnemyWreckState.COLOR : radarColor(screen, slug);
 
             drawSquare(poseStack, px, py, RADAR_TARGET_MARKER_HALF_SIZE, radarColor);
             // Radar uses the same compact rows as the world HUD, including actual 3D distance.

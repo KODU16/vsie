@@ -1,6 +1,10 @@
 package com.kodu16.vsie.content.turret;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.cooldown.FireCooldown;
+import com.kodu16.vsie.content.misc.enemy_core.EnemyCoreBlockEntity;
+import com.kodu16.vsie.content.controlseat.AbstractControlSeatBlockEntity;
 import com.kodu16.vsie.foundation.LoadedChunkRaycast;
 import com.kodu16.vsie.foundation.RelativeBlockPosNbt;
 import com.kodu16.vsie.foundation.ServerShipUtils;
@@ -61,6 +65,7 @@ import net.neoforged.neoforge.items.IItemHandlerModifiable;
 import net.neoforged.neoforge.items.ItemStackHandler;
 import net.neoforged.neoforge.energy.EnergyStorage;
 import net.neoforged.neoforge.energy.IEnergyStorage;
+import com.kodu16.vsie.content.controlseat.LinkedPeripheralPower;
 
 import org.slf4j.Logger;
 
@@ -184,6 +189,11 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public Vec3 currentworldpos = new Vec3(this.getBlockPos().getX(), this.getBlockPos().getY(), this.getBlockPos().getZ());
     protected TurretData turretData;
     private BlockPos linkedControlSeatPos = BlockPos.ZERO;
+    private boolean enemyControlledLastTick;
+    private boolean enemyShotClear;
+    // Optional blueprint-authored stop angles. Player settings do not control NPC mounts.
+    private float enemyMinPitch = -90;
+    private float enemyMaxPitch = 90;
 
     public Vector3d worldXDirection = new Vector3d(0,0,0);
     public Vector3d worldYDirection = new Vector3d(0,0,0);
@@ -203,10 +213,60 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         return linkedControlSeatPos;
     }
 
+    private @Nullable EnemyCoreBlockEntity linkedEnemyCore() {
+        if (!(level instanceof ServerLevel server) || !server.isLoaded(linkedControlSeatPos)
+                || !(server.getBlockEntity(linkedControlSeatPos) instanceof EnemyCoreBlockEntity core)
+                || core.isRemoved()
+                || !core.hasLinkedPeripheral(Vec3.atLowerCornerOf(getBlockPos()),
+                        AbstractControlSeatBlockEntity.TURRET_PERIPHERAL_TYPE)) return null;
+        SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(server, getBlockPos());
+        return ship != null && ship == ServerShipUtils.getSubLevelAtBlockPos(server, linkedControlSeatPos)
+                ? core : null;
+    }
+
+    /** Server-side ownership gate shared by the tick and all settings packets. */
+    public boolean isEnemyControlled() {
+        return linkedEnemyCore() != null;
+    }
+
+    protected boolean permitsPendingEnemyShot(boolean enemyVolley) {
+        return enemyVolley ? isEnemyControlled() && enemyShotClear : !isEnemyControlled();
+    }
+
     public void setLinkedControlSeatPos(BlockPos linkedControlSeatPos) {
         this.linkedControlSeatPos = linkedControlSeatPos == null ? BlockPos.ZERO : linkedControlSeatPos.immutable();
+        refreshPowerSource();
         setChanged();
+        if (level != null && !level.isClientSide) sendData();
     }
+
+    /** Linked consumers discard local FE; disconnecting restores the same empty buffer. */
+    public void refreshPowerSource() {
+        if (level != null && !level.isClientSide && peripheralPowerMode() != LinkedPeripheralPower.Mode.STANDALONE
+                && ((TurretEnergyStorage) energyStorage).discardStoredEnergy()) {
+            setChanged();
+            sendData();
+        }
+    }
+
+    private LinkedPeripheralPower.Mode peripheralPowerMode() {
+        return LinkedPeripheralPower.mode(this, linkedControlSeatPos, 3);
+    }
+
+    /** Forward link lists cannot override a turret's reciprocal owner after copying, moving or unlinking. */
+    public boolean isControlledBySeat(BlockPos seatPos) {
+        return seatPos != null && seatPos.equals(linkedControlSeatPos)
+                && peripheralPowerMode() != LinkedPeripheralPower.Mode.STANDALONE;
+    }
+    public LinkedPeripheralPower.Mode getControlSeatPowerMode() { return peripheralPowerMode(); }
+
+    /** Free turrets never become power-starved, including when their linked seat is empty. */
+    public boolean hasControlSeatPower() {
+        return getControlSeatEnergyCostPerTick() <= 0 || peripheralPowerMode() != LinkedPeripheralPower.Mode.UNPOWERED;
+    }
+
+    /** Entity targeting is autonomous; manual heavy controls retain their existing seat routing. */
+    public boolean acceptsControlSeatTargeting() { return aimtype != 1; }
 
     public void modifyTargetType(int type) {
         Level level = getLevel();
@@ -244,7 +304,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     }
 
     public boolean breaksBlocksEnabled() {
-        return getData().isBreaksBlocks();
+        return isEnemyControlled() || getData().isBreaksBlocks();
     }
 
     public void setBreaksBlocksEnabled(boolean enabled) {
@@ -255,12 +315,22 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         setBreaksBlocksEnabled(!breaksBlocksEnabled());
     }
 
+    // Plot block damage is local. Explosion damage is measured from the corresponding world point.
+    protected void impactArmor(Level world, BlockPos pos, CombatDamage profile, int radius, float power) {
+        var ship = ServerShipUtils.getSubLevelAtBlockPos(world,pos);
+        Vec3 point = ship == null ? Vec3.atCenterOf(pos) : ServerShipUtils.getBlockCenterWorld(ship,pos);
+        if (breaksBlocksEnabled()) profile.area(world,pos,radius,p -> breakTurretTargetBlockAsMined(world,p));
+        profile.blast(world,null,point,power);
+    }
+
     protected boolean breakTurretTargetBlockAsMined(Level level, BlockPos pos) {
         if (!(level instanceof ServerLevel serverLevel)) {
             return false;
         }
+        // Cache hits at a chunk boundary must never load adjacent chunks for splash damage.
+        if (!serverLevel.isLoaded(pos)) return false;
         BlockState state = serverLevel.getBlockState(pos);
-        if (!serverLevel.isLoaded(pos) || state.isAir() || state.getDestroySpeed(serverLevel, pos) < 0.0F) {
+        if (state.isAir() || state.getDestroySpeed(serverLevel, pos) < 0.0F) {
             return false;
         }
         // Function: turret terrain damage should look like a mined block break and never spawn item drops.
@@ -300,7 +370,9 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public void tick() {
         Level level = this.getLevel();
         if (level == null || level.isClientSide()) { return; }
+        if (tickEnemyTurret()) return;
 
+        refreshPowerSource();
         if (!hasInitialized){
             BlockPos pos = this.getBlockPos();
             BlockState state = this.getBlockState();
@@ -310,7 +382,8 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
             return;
         }
 
-        SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level,pos);
+        // Sable can relocate an existing block entity; constructor-cached coordinates no longer identify its ship.
+        SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level,getBlockPos());
         onShip = subLevel != null;
         if (subLevel != null) {
             Vector3d pivotoffsetworld = subLevel.logicalPose().transformNormal(this.turretData.getBasePivotOffset().normalize().mul(this.turretData.getBasePivotOffset().length())
@@ -323,6 +396,13 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         }
         // Function: ordinary turrets must keep aiming and returning to defaults even when mounted in the normal level.
         currentworldpos = getTurretAimOriginWorld();
+        // A linked, unpowered turret must not reacquire the target its seat just cleared every tick.
+        if (!hasControlSeatPower()) {
+            traceTargetDecision("power",linkedControlSeatPos,"linked_seat_unpowered",currentworldpos);
+            clearControlSeatTargeting(); tickFireCooldown(false); returnToDefaultRotation();
+            setAnimData(XROT,xRot0); setAnimData(YROT,yRot0); markUpdated();
+            return;
+        }
         acquireTargetByAimType();
         tryInvalidateTarget();
         tickFireCooldown(hasValidTarget());
@@ -333,8 +413,8 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
 
             targetPos = getShootLocation(targetPos, targetPreVelocity, level, currentworldpos);
             updateTargetRot();
-            this.xRot0 = closestReachableX(xRot0, getMaxSpinSpeed(), targetxrot);
-            this.yRot0 = closestReachableY(yRot0, getMaxSpinSpeed(), targetyrot);
+            this.xRot0 = closestReachableX(xRot0, getEffectiveMaxSpinSpeed(), targetxrot);
+            this.yRot0 = closestReachableY(yRot0, getEffectiveMaxSpinSpeed(), targetyrot);
             if (xOK && yOK) {
                 fireWhenLocked();
             }
@@ -345,6 +425,99 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         this.setAnimData(XROT, xRot0);
         this.setAnimData(YROT, yRot0);
         this.markUpdated();
+    }
+
+    /** Enemy mode owns targeting and cadence without changing the saved player settings. */
+    protected final boolean tickEnemyTurret() {
+        EnemyCoreBlockEntity core = linkedEnemyCore();
+        enemyShotClear = false;
+        if (core == null) {
+            if (enemyControlledLastTick) {
+                clearControlSeatTargeting();
+                targetentity = null;
+                targetPreVelocity.clear();
+            }
+            enemyControlledLastTick = false;
+            return false;
+        }
+        enemyControlledLastTick = true;
+        if (!hasInitialized) {
+            Initialize.initialize(level, getBlockPos(), getBlockState(), pivotPoint);
+            hasInitialized = true;
+        }
+        ServerLevel server = (ServerLevel) level;
+        ServerSubLevel ship = (ServerSubLevel) ServerShipUtils.getSubLevelAtBlockPos(server, getBlockPos());
+        onShip = true;
+        currentworldpos = getTurretAimOriginWorld();
+        if (muzzleFlashTicks > 0) muzzleFlashTicks--;
+        var target = core.getVisibleTurretTarget(server, ship);
+        targetentity = target == null ? null : target.player();
+        selectedtargetShip = target == null ? null : target.ship();
+        tickFireCooldown(target != null);
+        setAnimData(TURRET_HAS_TARGET, target != null);
+        if (target != null) {
+            targetPos = target.point();
+            double[] aim = computeTargetAimAngles(targetPos);
+            if (aim != null) {
+                float requestedPitch = (float) Math.toDegrees(aim[0]);
+                boolean withinPitch = requestedPitch >= enemyMinPitch && requestedPitch <= enemyMaxPitch;
+                targetxrot = (float) Math.toRadians(Mth.clamp(requestedPitch, enemyMinPitch, enemyMaxPitch));
+                targetyrot = (float) aim[1];
+                xRot0 = closestReachableX(xRot0, getEffectiveMaxSpinSpeed(), targetxrot);
+                yRot0 = closestReachableY(yRot0, getEffectiveMaxSpinSpeed(), targetyrot);
+                if (xOK && yOK && withinPitch) {
+                    Vec3 from = getTargetVisibilityOriginWorld(targetPos);
+                    // Keep the firing line clear independently of the core's sensor line.
+                    from = from.add(targetPos.subtract(from).normalize().scale(.75D));
+                    var hit = traceEnemyShot(from);
+                    enemyShotClear = isClearEnemyHit(hit);
+                    if (enemyShotClear && isFireCooldownReady() && canShootCurrentTarget()) {
+                        lastShipShotHitBlockPos = selectedtargetShip == null ? BlockPos.ZERO : hit.getBlockPos();
+                        targetDistance = currentworldpos.distanceTo(targetPos);
+                        playTurretFireSound();
+                        fireEnemyTarget(selectedtargetShip != null);
+                        consumeFireCooldown();
+                        muzzleFlashTicks = 10;
+                    }
+                }
+            }
+        } else {
+            targetPos = Vec3.ZERO;
+            returnToDefaultRotation();
+        }
+        if (!enemyShotClear) targetDistance = 0;
+        setAnimData(XROT, xRot0);
+        setAnimData(YROT, yRot0);
+        markUpdated();
+        return true;
+    }
+
+    protected void fireEnemyTarget(boolean shipTarget) {
+        if (shipTarget) shootship();
+        else shootentity();
+    }
+
+    // Keep projectile and visual targeting policies intact.
+    private BlockHitResult traceTurretRay(Level world, Vec3 from, Vec3 to, ClipContext.Block mode,
+            ClipContext.Fluid fluids, CollisionContext collision, java.util.function.Consumer<ClipContext> configure) {
+        if (isEnergyTurret() && mode == ClipContext.Block.COLLIDER)
+            return LoadedChunkRaycast.clipBeam(world,from,to,mode,fluids,collision,configure);
+        return LoadedChunkRaycast.clipIgnoringUnloadedChunks(world,from,to,mode,fluids,collision,configure);
+    }
+
+    private BlockHitResult traceEnemyShot(Vec3 from) {
+        return traceTurretRay(level, from, targetPos,
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty(), context -> {});
+    }
+
+    private boolean isClearEnemyHit(BlockHitResult hit) {
+        return selectedtargetShip == null ? hit.getType() == HitResult.Type.MISS
+                : hit.getType() == HitResult.Type.BLOCK && isBlockOnShip(selectedtargetShip, hit.getBlockPos());
+    }
+
+    /** Recheck each real muzzle of a queued enemy volley, including the launch ship's armor. */
+    protected boolean hasClearEnemyMuzzle(Vec3 from) {
+        return enemyShotClear && isClearEnemyHit(traceEnemyShot(from));
     }
 
     private void acquireTargetByAimType() {
@@ -383,8 +556,12 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     }
 
     protected Vec3 getEntityAimPoint(LivingEntity target) {
-        // Keep existing energy-turret targeting conventions; projectile implementations may choose the hitbox center.
-        return target.position();
+        // Lasers aim at the collision-box center, including targets stored in a Sable sublevel.
+        if (!isEnergyTurret()) return target.position();
+        Vec3 point = target.getBoundingBox().getCenter();
+        Level level = getLevel();
+        SubLevel ship = level == null ? null : ServerShipUtils.getSubLevelAtBlockPos(level, target.blockPosition());
+        return ship == null ? point : ship.logicalPose().transformPosition(point);
     }
 
     private void updateCurrentTargetPos() {
@@ -539,7 +716,20 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public abstract int getCoolDown();
 
     public FireCooldown getFireCooldown() {
-        return FireCooldown.cool1(getCoolDown());
+        int interval=getCoolDown();
+        var automatic=com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(
+                this,linkedControlSeatPos,3);
+        if (automatic != null && !isEnergyTurret()) interval=automatic.scaledWeaponInterval(interval);
+        return FireCooldown.cool1(interval);
+    }
+
+    /** Applies autonomous-seat strength to powered turret traverse while leaving manual turrets untouched. */
+    public float getEffectiveMaxSpinSpeed() {
+        float speed=getMaxSpinSpeed();
+        if (!isEnergyTurret()) return speed;
+        var automatic=com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(
+                this,linkedControlSeatPos,3);
+        return automatic == null ? speed : speed*(float)automatic.weaponStrength();
     }
 
     public int getenergypertick() {
@@ -556,7 +746,16 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public abstract void shootship();
 
     protected boolean canShootCurrentTarget() {
-        return hasAmmoReady() && hasStandaloneEnergyForShot();
+        return isEnemyControlled() || hasAmmoReady() && hasStandaloneEnergyForShot();
+    }
+
+    // Expand old nine-slot saves without discarding existing stacks.
+    protected void expandMiningStorage() {
+        if (ammoInventory.getSlots() >= 27) return;
+        ItemStack[] old = new ItemStack[ammoInventory.getSlots()];
+        for (int i = 0; i < old.length; i++) old[i] = ammoInventory.getStackInSlot(i);
+        ammoInventory.setSize(27);
+        for (int i = 0; i < old.length; i++) ammoInventory.setStackInSlot(i, old[i]);
     }
 
     public boolean hasAmmoInventorySlots() {
@@ -652,15 +851,15 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     }
 
     public boolean hasStandaloneEnergyForShot() {
-        // Function: ship-mounted turrets are fed by the control seat, while ammo-only turrets do not need internal FE.
-        if (onShip || !isEnergyTurret()) {
-            return true;
-        }
-        return energyStorage.getEnergyStored() >= getStandaloneEnergyCostPerShot();
+        // Zero-cost turrets require neither a powered seat nor a local energy buffer.
+        if (getControlSeatEnergyCostPerTick() <= 0) return true;
+        LinkedPeripheralPower.Mode mode = peripheralPowerMode();
+        if (mode != LinkedPeripheralPower.Mode.STANDALONE) return mode == LinkedPeripheralPower.Mode.POWERED;
+        return !isEnergyTurret() || energyStorage.getEnergyStored() >= getStandaloneEnergyCostPerShot();
     }
 
     protected void consumeStandaloneEnergyForShot() {
-        if (onShip || !isEnergyTurret()) {
+        if (peripheralPowerMode() != LinkedPeripheralPower.Mode.STANDALONE || !isEnergyTurret()) {
             return;
         }
         energyStorage.extractEnergy(getStandaloneEnergyCostPerShot(), false);
@@ -737,8 +936,20 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         this.getData().enemyShipsData = enemyshipsData;
     }
 
+    /** Returns false for stale one-way links, so an unrelated seat cannot erase an autonomous turret's target. */
+    public boolean clearControlSeatTargetingFromSeat(BlockPos sourceSeat) {
+        if (!isControlledBySeat(sourceSeat) || hasControlSeatPower() || !acceptsControlSeatTargeting()) {
+            traceTargetDecision("control_seat",sourceSeat,"clear_ignored_non_owner",currentworldpos);
+            return false;
+        }
+        traceTargetDecision("control_seat",sourceSeat,"clear_owner_seat_unpowered",currentworldpos);
+        clearControlSeatTargeting();
+        return true;
+    }
+
     public void clearControlSeatTargeting() {
-        // Function: power loss must immediately clear stale targets so autonomous turrets cannot keep firing on old data.
+        // The owning turret clears tracking on power loss before its next search.
+        setAnimData(TURRET_HAS_TARGET, false);
         this.getData().enemyShipsData = new ArrayList<>();
         this.targetentity = null;
         this.selectedtargetShip = null;
@@ -925,6 +1136,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         );
 
         List<LivingEntity> candidates = this.getLevel().getEntitiesOfClass(LivingEntity.class, searchBox, this::isValidTargetEntity);
+        traceTargetSearch("entity",candidates.size(),new Vec3(searchBox.minX,searchBox.minY,searchBox.minZ),new Vec3(searchBox.maxX,searchBox.maxY,searchBox.maxZ));
 
         if (candidates.isEmpty()) {
             return;
@@ -979,47 +1191,41 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         return null;
     }
 
-    public boolean isValidTargetEntity(@Nullable LivingEntity e) {
+    /** Diagnostic hooks observe existing decisions/rays without tracing additional rays or altering targeting. */
+    protected void traceTargetDecision(String kind, Object target, String reason, Vec3 point) { }
+    protected void traceTargetSearch(String kind,int candidates,Vec3 minimum,Vec3 maximum) { }
+    protected void traceTargetVisibility(String kind, Vec3 from, Vec3 to, BlockHitResult hit, boolean accepted) { }
 
-        if (e == null) {
-            return false;
-        }
-        if (!e.isAlive()) {
-            return false;
-        }
+    public boolean isValidTargetEntity(@Nullable LivingEntity e) {
+        if (e == null) return false;
+        if (!e.isAlive()) { traceTargetDecision("entity",e,"dead",null); return false; }
         MobCategory category = e.getType().getCategory();
         if (getData().isTargetsHostile() && category.isFriendly()
                 || getData().isTargetsPassive() && !category.isFriendly()
                 || getData().isTargetsPlayers() && e instanceof Player player && player.isCreative()) {
-            return false;
+            traceTargetDecision("entity",e,"category_or_creative_filter",null); return false;
         }
-
         Vec3 candidatePos = getEntityAimPoint(e);
-        double distSq = candidatePos.distanceToSqr(currentworldpos);
-        if (distSq > SEARCH_RADIUS * SEARCH_RADIUS) {
-            return false;
+        if (candidatePos.distanceToSqr(currentworldpos) > SEARCH_RADIUS * SEARCH_RADIUS) {
+            traceTargetDecision("entity",e,"out_of_range",candidatePos); return false;
         }
-
         if (!isTargetWithinAimLimits(candidatePos)) {
-            return false;
+            traceTargetDecision("entity",e,"outside_aim_limits",candidatePos); return false;
         }
-        return canSeeTarget(candidatePos);
+        boolean visible = canSeeTarget(candidatePos);
+        traceTargetDecision("entity",e,visible?"accepted":"occluded",candidatePos);
+        return visible;
     }
 
     protected boolean isValidTargetShip(SubLevel ship) {
-        if (ship == null) {
-            return false;
-        }
+        if (ship == null) return false;
         Vec3 shippos = ServerShipUtils.getStructureCenterWorld(ship);
-        Vec3 pos = new Vec3(currentworldpos.x, currentworldpos.y, currentworldpos.z);
-        double distance = Vec.Distance(pos, shippos);
-        if (distance > 1280) {
-            return false;
-        }
-        if (!canAimAtShip(ship)) {
-            return false;
-        }
-        return canSeeShipTarget(ship);
+        double distance = Vec.Distance(new Vec3(currentworldpos.x,currentworldpos.y,currentworldpos.z),shippos);
+        if (distance > 1280) { traceTargetDecision("ship",ship,"out_of_range",shippos); return false; }
+        if (!canAimAtShip(ship)) { traceTargetDecision("ship",ship,"outside_aim_limits",shippos); return false; }
+        boolean visible = canSeeShipTarget(ship);
+        traceTargetDecision("ship",ship,visible?"accepted":"no_visible_target_body",shippos);
+        return visible;
     }
 
     private boolean canAimAtShip(SubLevel ship) {
@@ -1083,13 +1289,19 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         return samplePoints;
     }
 
+    /** Subclasses may evaluate visibility from the muzzle at the candidate pose, independently of tracking motion. */
+    protected Vec3 getTargetVisibilityOriginWorld(Vec3 aimPoint) { return currentworldpos; }
+
+    /** Entity rays normally keep existing behavior; custom projectiles share their launch-ship exclusion here. */
+    protected void configureEntityTargetClipContext(ClipContext context) { }
+
     private @Nullable BlockHitResult traceTargetShipBlock(SubLevel ship, Vec3 aimPoint) {
         Level level = this.getLevel();
         if (level == null || ship == null) {
             return null;
         }
-        Vec3 from = new Vec3(currentworldpos.x, currentworldpos.y, currentworldpos.z);
-        BlockHitResult hitResult = LoadedChunkRaycast.clipIgnoringUnloadedChunks(
+        Vec3 from = getTargetVisibilityOriginWorld(aimPoint);
+        BlockHitResult hitResult = traceTurretRay(
                 level,
                 from,
                 aimPoint,
@@ -1099,17 +1311,16 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
                 this::configureShipTargetClipContext
         );
         if (hitResult.getType() != HitResult.Type.BLOCK) {
-            return null;
+            traceTargetVisibility("ship",from,aimPoint,hitResult,false); return null;
         }
         BlockPos hitPos = hitResult.getBlockPos();
-        // Function: sublevel targets must resolve to an actual block on the selected enemy ship, not AABB air.
-        if (isBlockOnSameShipAsTurret(hitPos) || !isBlockOnShip(ship, hitPos)) {
-            return null;
-        }
-        return hitResult;
+        // Sublevel targets must resolve to a real block on the selected enemy ship, not AABB air.
+        boolean accepted = !isBlockOnSameShipAsTurret(hitPos) && isBlockOnShip(ship,hitPos);
+        traceTargetVisibility("ship",from,aimPoint,hitResult,accepted);
+        return accepted ? hitResult : null;
     }
 
-    private void configureShipTargetClipContext(ClipContext context) {
+    protected void configureShipTargetClipContext(ClipContext context) {
         Level level = this.getLevel();
         if (level == null) {
             return;
@@ -1122,17 +1333,21 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     }
 
     private boolean canSeeTarget(Vec3 pos) {
-        Vec3 turretpos = new Vec3(currentworldpos.x, currentworldpos.y, currentworldpos.z);
+        Vec3 turretpos = getTargetVisibilityOriginWorld(pos);
         Vec3 targetPos = new Vec3(pos.x(), pos.y(), pos.z());
         Vec3 lookVec = turretpos.vectorTo(targetPos).normalize().scale(0.75F);
-        return LoadedChunkRaycast.clipIgnoringUnloadedChunks(
+        BlockHitResult hit = traceTurretRay(
                 this.getLevel(),
                 turretpos.add(lookVec),
                 targetPos,
                 ClipContext.Block.VISUAL,
                 ClipContext.Fluid.NONE,
-                CollisionContext.empty()
-        ).getType().equals(HitResult.Type.MISS);
+                CollisionContext.empty(),
+                this::configureEntityTargetClipContext
+        );
+        boolean accepted = hit.getType().equals(HitResult.Type.MISS);
+        traceTargetVisibility("entity",turretpos.add(lookVec),targetPos,hit,accepted);
+        return accepted;
     }
 
     private boolean isBlockOnSameShipAsTurret(BlockPos blockPos) {
@@ -1140,7 +1355,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         if (level == null) {
             return false;
         }
-        SubLevel turretShip = ServerShipUtils.getSubLevelAtBlockPos(level,pos);
+        SubLevel turretShip = ServerShipUtils.getSubLevelAtBlockPos(level,getBlockPos());
         if (turretShip == null) {
             return false;
         }
@@ -1181,7 +1396,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
 
         for (Vec3 shotPoint : shotCandidates) {
             Vec3 to = new Vec3(shotPoint.x, shotPoint.y, shotPoint.z);
-            BlockHitResult hitResult = LoadedChunkRaycast.clipIgnoringUnloadedChunks(
+            BlockHitResult hitResult = traceTurretRay(
                     level,
                     from,
                     to,
@@ -1274,10 +1489,15 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         tag.putInt("aimtype", aimtype);
         tag.putInt("configregister", turretData.configRegister);
         tag.putDouble("distance", this.getTargetDistance());
+        // Save the actual barrel pose in radians separately from the requested target.
+        tag.putFloat("BarrelPitchRad", xRot0);
+        tag.putFloat("BarrelYawRad", yRot0);
         tag.putFloat("xrot", this.targetxrot);
         tag.putFloat("yrot", this.targetyrot);
         tag.putInt("defaultxrot", this.defaultspinx);
         tag.putInt("defaultyrot", this.defaultspiny);
+        tag.putFloat("EnemyMinPitchDegrees", enemyMinPitch);
+        tag.putFloat("EnemyMaxPitchDegrees", enemyMaxPitch);
         tag.putInt("aimLimitMinX", getData().aimLimitMinX);
         tag.putInt("aimLimitMaxX", getData().aimLimitMaxX);
         tag.putInt("aimLimitMinY", getData().aimLimitMinY);
@@ -1304,7 +1524,30 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         if (tag.contains("xrot")) {this.targetxrot = tag.getFloat("xrot");}
         if (tag.contains("yrot")) {this.targetyrot = tag.getFloat("yrot");}
         if (tag.contains("defaultyrot")) {this.defaultspiny = tag.getInt("defaultyrot");}
+        float minPitch = tag.contains("EnemyMinPitchDegrees") ? tag.getFloat("EnemyMinPitchDegrees") : -90;
+        float maxPitch = tag.contains("EnemyMaxPitchDegrees") ? tag.getFloat("EnemyMaxPitchDegrees") : 90;
+        if (Float.isFinite(minPitch) && Float.isFinite(maxPitch) && -90 <= minPitch && minPitch <= maxPitch && maxPitch <= 90) {
+            enemyMinPitch = minPitch;
+            enemyMaxPitch = maxPitch;
+        }
         if (tag.contains("defaultxrot")) {this.defaultspinx = tag.getInt("defaultxrot");}
+        // Legacy Photomancy templates often carry only the configured rest angles (degrees).
+        if (tag.contains("BarrelPitchRad") || tag.contains("CustomActualPitchRadians")
+                || tag.contains("defaultxrot") || tag.contains("defaultyrot")) {
+            float pitch = tag.contains("BarrelPitchRad") ? tag.getFloat("BarrelPitchRad")
+                    : tag.contains("CustomActualPitchRadians") ? tag.getFloat("CustomActualPitchRadians") : defaultspinx * Mth.DEG_TO_RAD;
+            float yaw = tag.contains("BarrelYawRad") ? tag.getFloat("BarrelYawRad")
+                    : tag.contains("CustomActualYawRadians") ? tag.getFloat("CustomActualYawRadians") : defaultspiny * Mth.DEG_TO_RAD;
+            if (Float.isFinite(pitch) && Float.isFinite(yaw)) {
+                xRot0 = pitch;
+                yRot0 = yaw;
+                if (!receivedBarrelPose || !clientPacket) {
+                    prevxrot = pitch;
+                    prevyrot = yaw;
+                }
+                receivedBarrelPose = true;
+            }
+        }
         if (tag.contains("aimLimitMinX")) {getData().aimLimitMinX = tag.getInt("aimLimitMinX");}
         if (tag.contains("aimLimitMaxX")) {getData().aimLimitMaxX = tag.getInt("aimLimitMaxX");}
         if (tag.contains("aimLimitMinY")) {getData().aimLimitMinY = tag.getInt("aimLimitMinY");}
@@ -1316,6 +1559,8 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
             ((TurretEnergyStorage) energyStorage).setEnergyStored(tag.getInt(ENERGY_TAG));
         }
         this.linkedControlSeatPos = RelativeBlockPosNbt.read(tag, LINKED_CONTROL_SEAT_POS_TAG, getBlockPos(), false);
+        // Restored linked turrets cannot retain pre-link or copied standalone FE.
+        refreshPowerSource();
     }
 
     @Override
@@ -1380,8 +1625,8 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     public void returnToDefaultRotation() {
         this.targetxrot = this.defaultspinx;
         this.targetyrot = this.defaultspiny;
-        this.xRot0 = closestReachableX(xRot0, getMaxSpinSpeed(), targetxrot*Mth.PI/180);
-        this.yRot0 = closestReachableY(yRot0, getMaxSpinSpeed(), targetyrot*Mth.PI/180);
+        this.xRot0 = closestReachableX(xRot0, getEffectiveMaxSpinSpeed(), targetxrot*Mth.PI/180);
+        this.yRot0 = closestReachableY(yRot0, getEffectiveMaxSpinSpeed(), targetyrot*Mth.PI/180);
     }
 
     public void setFirePoint(Vector3d postofire) {
@@ -1393,6 +1638,7 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
         this.FirePoint = new Vector3d(postofire);
     }
 
+    protected boolean receivedBarrelPose;
     public float xRot0 = 0;
     public float yRot0 = 0;
     public float prevxrot = 0;
@@ -1550,6 +1796,39 @@ public abstract class AbstractTurretBlockEntity extends SmartBlockEntity impleme
     private class TurretEnergyStorage extends EnergyStorage {
         private TurretEnergyStorage() {
             super(DEFAULT_STANDALONE_ENERGY_CAPACITY, Integer.MAX_VALUE, Integer.MAX_VALUE, 0);
+        }
+
+        private boolean discardStoredEnergy() {
+            boolean changed = energy != 0;
+            energy = 0;
+            return changed;
+        }
+
+        @Override
+        public int receiveEnergy(int requested, boolean simulate) {
+            // Guard the storage itself so cached capability handles cannot bypass seat ownership.
+            if (peripheralPowerMode() != LinkedPeripheralPower.Mode.STANDALONE) return 0;
+            return super.receiveEnergy(requested, simulate);
+        }
+
+        @Override
+        public boolean canReceive() {
+            return peripheralPowerMode() == LinkedPeripheralPower.Mode.STANDALONE && super.canReceive();
+        }
+
+        @Override
+        public boolean canExtract() {
+            return peripheralPowerMode() == LinkedPeripheralPower.Mode.STANDALONE && super.canExtract();
+        }
+
+        @Override
+        public int getEnergyStored() {
+            return peripheralPowerMode() == LinkedPeripheralPower.Mode.STANDALONE ? super.getEnergyStored() : 0;
+        }
+
+        @Override
+        public int extractEnergy(int requested, boolean simulate) {
+            return peripheralPowerMode() == LinkedPeripheralPower.Mode.STANDALONE ? super.extractEnergy(requested, simulate) : 0;
         }
 
         public void setEnergyStored(int energy) {

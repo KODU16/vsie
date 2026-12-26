@@ -6,28 +6,23 @@
   "pages": [
     {
       "type": "patchouli:text",
-      "title": "Camera or Model?",
-      "text": "Editor: left-drag empty space to pan, right-drag to orbit, scroll to zoom; dragging a gizmo axis edits the selected bone. Placer preview: left-drag to orbit, right/middle-drag to pan, scroll to zoom. Camera changes affect observation only; transform fields change the saved model."
+      "title": "Camera Controls",
+      "text": "Editor: left-drag empty space to pan, right-drag to orbit, scroll to zoom; only dragging a gizmo axis edits the selected bone.$(br2)Placer preview: left-drag to orbit, right- or middle-drag to pan, scroll to zoom.$(br2)The camera only affects what you see and is never saved. What gets saved is the four transforms: position, pivot, rotation, scale."
     },
     {
       "type": "patchouli:text",
       "title": "The Four Transforms",
-      "text": "Position moves a part; Pivot selects the point it rotates around; Rotation changes its XYZ orientation; Scale changes its XYZ dimensions. Set the pivot before tuning rotation. Align turret pivots with their intended axes. Switch between position and pivot editing or use model-center and ±90° actions."
+      "text": "Position moves a part; pivot is the point it rotates around; rotation sets its XYZ orientation; scale sets its XYZ size.$(br2)Work in that order: place, then set the pivot, then rotate. A turret's turret pivot belongs on the yaw axis and its cannon pivot on the pitch axis.$(br2)Use Adjust Position / Adjust Pivot to switch what the gizmo edits, Center Pivot to move the pivot to the model's center, and Rotate ±90° to square up an orientation."
     },
     {
       "type": "patchouli:text",
-      "title": "The Four Transforms",
-      "text": "Change one axis at a time and inspect the result."
+      "title": "Important Pivots",
+      "text": "Show Important Pivots starts off; click to toggle it on. Each yellow marker shows two lines: the bone group's identity first, then its role — yaw axis, pitch axis, muzzle, exhaust, impact point, and so on.$(br2)Markers follow the camera and the bones but never change the model. Points outside the view dock to the viewport edge; pan or zoom to see where they really are."
     },
     {
       "type": "patchouli:text",
-      "title": "Inspect Important Pivots",
-      "text": "Inspect pivots starts off; click to toggle it. Each yellow marker has two lines: the bone-group identity first, then its function. Markers follow camera and bone transforms without changing the model."
-    },
-    {
-      "type": "patchouli:text",
-      "title": "Check Placement First",
-      "text": "For assembled OBJ, root is the placement anchor. Native GeckoLib shows its root bone pivot and placement origin separately. Co-located notes are grouped. Off-screen points dock to the viewport edge; pan or zoom to inspect their actual locations."
+      "title": "Placement Anchor",
+      "text": "OBJ parts assembled from the world use the root bone group as their placement anchor; native GeckoLib assets show the root bone pivot and the placement origin separately.$(br2)Notes at the same position are merged. Before mounting, level the part once on the ground and confirm the barrel points forward."
     }
   ]
 }

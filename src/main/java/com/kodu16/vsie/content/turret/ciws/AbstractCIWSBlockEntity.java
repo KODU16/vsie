@@ -10,16 +10,15 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.server.level.ServerLevel;
+import com.kodu16.vsie.content.shield.ShieldInterception;
+import com.kodu16.vsie.foundation.LoadedChunkRaycast;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -31,13 +30,14 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 import java.util.List;
 
 public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity {
-    private static final double SEARCH_RADIUS = 256.0D;
-    private static final double MIN_PROJECTILE_SPEED_SQR = 0.01D;
+    /** Both entity tracking and projectile interception are autonomous CIWS modes. */
+    @Override public boolean acceptsControlSeatTargeting() { return false; }
+
     private static final int RETURN_TO_DEFAULT_DELAY_TICKS = 100;
 
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
-    private @Nullable Entity targetprojectile = null;
+    private @Nullable CiwsIndex.Target targetprojectile = null;
     private int noTargetTicks = 0;
 
     protected AbstractCIWSBlockEntity(BlockEntityType<?> typeIn, BlockPos pos, BlockState state) {
@@ -102,12 +102,12 @@ public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity 
         return stack.is(getAmmoItem()) && stack.isDamageableItem() && stack.getDamageValue() < stack.getMaxDamage();
     }
 
-    protected @Nullable Entity getTargetProjectile() {
+    protected @Nullable CiwsIndex.Target getTargetProjectile() {
         return targetprojectile;
     }
 
     protected boolean isTargetProjectileValidForFire() {
-        return isValidTargetProjectile(targetprojectile);
+        return targetprojectile != null && targetprojectile.alive();
     }
 
     protected void clearTargetProjectile() {
@@ -130,11 +130,21 @@ public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity 
         if (level == null || level.isClientSide()) {
             return;
         }
+        if (tickEnemyTurret()) return;
         this.level = level;
+        // CIWS owns its tick loop but still follows shared seat isolation.
+        refreshPowerSource();
 
-        SubLevel subLevel = ServerShipUtils.getSubLevelAtBlockPos(level, pos);
-        // Function: ground-mounted CIWS still needs its default-angle servo path even without sublevel transforms.
-        currentworldpos = subLevel != null ? ServerShipUtils.getBlockCenterWorld(subLevel, pos) : getTurretAimOriginWorld();
+        // Both visibility and servo angles originate at the raised turret pivot.
+        currentworldpos = getTurretAimOriginWorld();
+        if (aimtype != 2 && targetprojectile != null) clearTargetProjectile();
+        // Gate before either entity or projectile search, rather than merely refusing the eventual shot.
+        if (!hasControlSeatPower()) {
+            clearControlSeatTargeting(); clearTargetProjectile();
+            tickFireCooldown(false); returnToDefaultRotation();
+            setAnimData(XROT, xRot0); setAnimData(YROT, yRot0); markUpdated();
+            return;
+        }
         tryInvalidateTarget();
         tickFireCooldown(hasValidTarget());
         acquireTargetByAimType();
@@ -145,8 +155,8 @@ public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity 
 
             targetPos = getShootLocation(targetPos, targetPreVelocity, level, currentworldpos);
             updateTargetRot();
-            this.xRot0 = closestReachableX(xRot0, getMaxSpinSpeed(), targetxrot);
-            this.yRot0 = closestReachableY(yRot0, getMaxSpinSpeed(), targetyrot);
+            this.xRot0 = closestReachableX(xRot0, getEffectiveMaxSpinSpeed(), targetxrot);
+            this.yRot0 = closestReachableY(yRot0, getEffectiveMaxSpinSpeed(), targetyrot);
             if (canFireAtCurrentAim()) {
                 fireWhenLocked();
             }
@@ -171,50 +181,20 @@ public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity 
                 targetDistance = 0;
                 targetPreVelocity.clear();
             }
-        } else if (aimtype == 2) {
-            if (!isValidTargetProjectile(targetprojectile)) {
-                setAnimData(TURRET_HAS_TARGET, false);
-                targetprojectile = null;
-                targetDistance = 0;
-                targetPreVelocity.clear();
-            }
+        } else if (aimtype == 2 && targetprojectile != null && !targetprojectile.alive()) {
+            clearTargetProjectile();
         }
     }
 
-    private boolean isValidTargetProjectile(@Nullable Entity e) {
-        if (e == null || e.isRemoved() || e.getDeltaMovement().lengthSqr() < MIN_PROJECTILE_SPEED_SQR) {
+    private boolean canSeeTarget(Vec3 point) {
+        Vec3 start = currentworldpos.add(point.subtract(currentworldpos).normalize().scale(.75));
+        try {
+            return LoadedChunkRaycast.clipIgnoringUnloadedChunks(level, start, point, ClipContext.Block.VISUAL,
+                    ClipContext.Fluid.NONE, CollisionContext.empty()).getType() == HitResult.Type.MISS;
+        } catch (com.kodu16.vsie.foundation.projectile.TerrainCollisionCache.PendingRead pending) {
+            // Retry a cold terrain cache next tick without blocking the server.
             return false;
         }
-        if (!isNoHealthProjectileCandidate(e)) {
-            return false;
-        }
-
-        Vec3 center = getCiwsProtectedCenter();
-        if (!isProjectileMovingTowardCenter(e, center)) {
-            return false;
-        }
-
-        double distSq = e.distanceToSqr(currentworldpos.x, currentworldpos.y, currentworldpos.z);
-        if (distSq > SEARCH_RADIUS * SEARCH_RADIUS) {
-            return false;
-        }
-        if (!canSeeTarget(new Vector3d(e.getX(), e.getY() + e.getEyeHeight(), e.getZ()))) {
-            return false;
-        }
-        return true;
-    }
-
-    private Vec3 getCiwsProtectedCenter() {
-        // Function: CIWS interception is judged from the turret's own world position, so ground-mounted and ship-mounted units protect the same local sphere.
-        return new Vec3(this.currentworldpos.x, this.currentworldpos.y, this.currentworldpos.z);
-    }
-
-    private boolean canSeeTarget(Vector3d pos) {
-        Vec3 turretpos = new Vec3(currentworldpos.x, currentworldpos.y, currentworldpos.z);
-        Vec3 targetPos = new Vec3(Math.round(pos.x() * 10) / 10.0, Math.round(pos.y() * 10) / 10.0, Math.round(pos.z() * 10) / 10.0);
-        Vec3 lookVec = turretpos.vectorTo(targetPos).normalize().scale(0.75F);
-        ClipContext ctx = new ClipContext(turretpos.add(lookVec), targetPos, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, CollisionContext.empty());
-        return level.clip(ctx).getType().equals(HitResult.Type.MISS);
     }
 
     private void updateTargetRot() {
@@ -274,88 +254,64 @@ public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity 
     }
 
     public void tryFindTargetProjectile() {
-        if (isValidTargetProjectile(targetprojectile)) {
-            return;
-        }
-
-        // Function: scan the full 256-block CIWS sphere every tick so fast projectiles are not skipped between grid batches.
-        AABB searchBox = new AABB(
-                currentworldpos.x - SEARCH_RADIUS,
-                currentworldpos.y - SEARCH_RADIUS,
-                currentworldpos.z - SEARCH_RADIUS,
-                currentworldpos.x + SEARCH_RADIUS,
-                currentworldpos.y + SEARCH_RADIUS,
-                currentworldpos.z + SEARCH_RADIUS
-        );
-
-        double bestDistSq = Double.MAX_VALUE;
-        Entity bestCandidate = null;
-        List<Entity> candidates = level.getEntitiesOfClass(Entity.class, searchBox, this::isValidTargetProjectile);
-        for (Entity candidate : candidates) {
-            double distSq = candidate.distanceToSqr(currentworldpos.x, currentworldpos.y, currentworldpos.z);
-            if (distSq < bestDistSq) {
-                bestDistSq = distSq;
-                bestCandidate = candidate;
+        if (!(level instanceof ServerLevel server)) return;
+        var ship = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+        var movement = ShieldInterception.centerMovement(ship, currentworldpos);
+        var previous = targetprojectile == null ? null : targetprojectile.id();
+        var shipId = ship == null ? null : ship.getUniqueId();
+        var index = CiwsIndex.current(server);
+        if (previous != null) {
+            var tracked = index.locked(previous, currentworldpos, movement, shipId);
+            if (tracked != null && isTargetWithinAimLimits(tracked.position()) && canSeeTarget(tracked.position())) {
+                targetprojectile = tracked;
+                targetPos = tracked.position();
+                targetDistance = currentworldpos.distanceTo(targetPos);
+                return;
             }
         }
-
-        if (bestCandidate == null) {
+        var candidates = index.nearby(currentworldpos, movement, shipId, previous);
+        // Visibility is expensive. Check in priority order and stop at the first usable lock.
+        while (!candidates.isEmpty()) {
+            var shot = candidates.remove().target();
+            if (!isTargetWithinAimLimits(shot.position()) || !canSeeTarget(shot.position())) continue;
+            if (!shot.id().equals(previous)) {
+                targetPreVelocity.clear();
+                setAnimData(TURRET_HAS_TARGET, true);
+                setChanged();
+            }
+            targetprojectile = shot;
+            targetPos = shot.position();
+            targetDistance = currentworldpos.distanceTo(targetPos);
             return;
         }
-
-        targetprojectile = bestCandidate;
-        this.targetPos = new Vec3(
-                targetprojectile.getX(),
-                targetprojectile.getY(),
-                targetprojectile.getZ()
-        );
-        // Function: CIWS subclasses can snapshot projectile-lock data such as the initial intercept distance.
-        onProjectileTargetLocked(bestCandidate, Math.sqrt(bestDistSq));
-        setChanged();
+        if (targetprojectile != null) clearTargetProjectile();
     }
 
     private boolean hasValidTarget() {
         return (aimtype == 1 && isValidTargetEntity(targetentity))
-                || (aimtype == 2 && isValidTargetProjectile(targetprojectile));
+                || (aimtype == 2 && isTargetProjectileValidForFire());
     }
 
     protected boolean hasValidTargetForCiwsFire() {
         return hasValidTarget();
     }
 
-    protected void onProjectileTargetLocked(Entity projectile, double lockDistance) {
-    }
-
     private void updateCurrentTargetPos() {
         if (aimtype == 1 && isValidTargetEntity(targetentity)) {
-            targetPos = new Vec3(
-                    targetentity.getX(),
-                    targetentity.getY() + targetentity.getEyeHeight(),
-                    targetentity.getZ()
-            );
-        }
-        if (aimtype == 2 && isValidTargetProjectile(targetprojectile)) {
-            targetPos = new Vec3(
-                    targetprojectile.getX(),
-                    targetprojectile.getY(),
-                    targetprojectile.getZ()
-            );
+            targetPos = targetentity.getEyePosition();
+        } else if (aimtype == 2 && isTargetProjectileValidForFire()) {
+            targetPos = targetprojectile.position();
         }
     }
 
     private void appendTargetVelocitySample() {
-        if (targetPreVelocity.size() >= 5) {
-            targetPreVelocity.remove(0);
-        }
-        if (aimtype == 1 && isValidTargetEntity(targetentity)) {
-            targetPreVelocity.add(new Vector3d(targetentity.getDeltaMovement().x, targetentity.getDeltaMovement().y, targetentity.getDeltaMovement().z));
-        } else if (aimtype == 2 && isValidTargetProjectile(targetprojectile)) {
-            targetPreVelocity.add(new Vector3d(targetprojectile.getDeltaMovement().x, targetprojectile.getDeltaMovement().y, targetprojectile.getDeltaMovement().z));
-        }
+        if (targetPreVelocity.size() >= 5) targetPreVelocity.remove(0);
+        Vec3 velocity = aimtype == 2 ? targetprojectile.velocity() : targetentity.getDeltaMovement();
+        targetPreVelocity.add(new Vector3d(velocity.x, velocity.y, velocity.z));
     }
 
     private void fireWhenLocked() {
-        if (!isFireCooldownReady()) {
+        if (!hasControlSeatPower() || !isFireCooldownReady()) {
             return;
         }
         if (!consumeAmmoForShot()) {
@@ -373,30 +329,6 @@ public abstract class AbstractCIWSBlockEntity extends AbstractTurretBlockEntity 
     protected boolean canFireAtCurrentAim() {
         // Function: subclasses can start CIWS fire before the turret reaches a perfect lock.
         return xOK && yOK;
-    }
-
-    private boolean isNoHealthProjectileCandidate(Entity e) {
-        // Function: CIWS projectile mode targets moving non-living shots, not entities that own health.
-        if (e instanceof LivingEntity) {
-            return false;
-        }
-        // Function: dropped items can move like shots but should not be intercepted or cleared by CIWS.
-        return !(e instanceof ItemEntity);
-    }
-
-    private boolean isProjectileMovingTowardCenter(Entity e, Vec3 center) {
-        Vec3 velocity = e.getDeltaMovement();
-        if (velocity.lengthSqr() < MIN_PROJECTILE_SPEED_SQR) {
-            return false;
-        }
-
-        Vec3 projectileToCenter = center.subtract(e.position());
-        if (projectileToCenter.lengthSqr() < 1.0E-6D) {
-            return true;
-        }
-
-        // Function: dot > 0 means projectile-to-center and velocity form an angle smaller than 90 degrees.
-        return velocity.dot(projectileToCenter) > 0.0D;
     }
 
     public abstract void interceptprojectile();

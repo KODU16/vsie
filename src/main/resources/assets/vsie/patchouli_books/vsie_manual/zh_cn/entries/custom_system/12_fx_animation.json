@@ -1,0 +1,23 @@
+{
+  "name": "12 · 动画与特效",
+  "icon": "minecraft:blaze_powder",
+  "category": "vsie:custom_system",
+  "sortnum": 12,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "绑定开火动画",
+      "text": "炮塔与武器支持开火动画（请区别于Photon特效，二者完全不同）。把 Blockbench 导出的 .animation.json（或 .animations.json）放到对应资源目录，在设备属性点「选择开火动画」，选出文件，再选文件里的动画名——一个文件可含多个动画，两者都要对上。$(br2)动画里的骨骼名必须与当前骨架一致；动作建议按帧制作，Molang 帧支持尚不完善。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Photon 点特效",
+      "text": "开火点、尾焰点和拖尾点都能绑定 Photon 特效，并设置特效缩放与 XYZ 旋转；弹射物另有独立的特效设置。$(br2)若想指定特效，请把通过Photon制作完毕的.fx 文件放进 AeroIE/fx，然后就可以在部件特效中读取到并指定。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "自定义音效",
+      "text": "把 Ogg Vorbis 音频放入 AeroIE_custom/sounds/，支持子文件夹。在设备信息面板点击「开火音效」或「工作音效」，选择 OGG 后绑定；可清除恢复静音。$(br2)炮塔与武器每次实际炮口发射时播放一次；推进器工作时循环播放，停机时停止。音效位置跟随舰船，音量受「方块」声音设置控制。$(br2)建议单声道，每个文件最多 8 MiB。资源 ZIP 导出和蓝图快照自动携带引用的 OGG，导入时按资源哈希隔离。"
+    }
+  ]
+}

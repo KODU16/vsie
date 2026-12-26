@@ -110,6 +110,25 @@ public final class EnemyCannonCbcCompat {
 
     public static void initializeProjectileMotion(Entity projectile, ServerSubLevel ship, BlockPos cannonPos, Vector3d localSafeMuzzle) {
         Vec3 fired = projectile.getDeltaMovement();
+        Vec3 inherited = calculateInheritedVelocityPerTick(ship, cannonPos);
+        Vector3d combined = EnemyWeaponGeometry.initialVelocity(
+                new Vector3d(fired.x, fired.y, fired.z), new Vector3d(inherited.x, inherited.y, inherited.z));
+        projectile.setDeltaMovement(new Vec3(combined.x, combined.y, combined.z));
+        // Inverse position motion includes scale, not just rotation; forward/back transformation must preserve three WORLD ticks.
+        Vector3d localVelocity = EnemyWeaponGeometry.localMotion(combined, ship.logicalPose().orientation(), ship.logicalPose().scale());
+        var hull = ship.getPlot().getBoundingBox();
+        Vector3d localPosition = hull == null
+                ? EnemyWeaponGeometry.advanceSpawn(localSafeMuzzle, localVelocity)
+                : EnemyWeaponGeometry.advanceSpawn(localSafeMuzzle, localVelocity,
+                        new Vector3d(hull.minX(), hull.minY(), hull.minZ()),
+                        new Vector3d(hull.maxX() + 1.0, hull.maxY() + 1.0, hull.maxZ() + 1.0));
+        Vector3d worldPosition = ship.logicalPose().transformPosition(localPosition, new Vector3d());
+        projectile.setPos(worldPosition.x, worldPosition.y, worldPosition.z);
+        EnemyProjectileLaunchGuard.attach(projectile, ship, cannonPos, fired, inherited);
+    }
+
+    /** Share the exact muzzle inheritance used by launching and autocannon prediction. */
+    public static Vec3 calculateInheritedVelocityPerTick(ServerSubLevel ship, BlockPos cannonPos) {
         Vec3 inherited = calculateShipLinearVelocityPerTick(ship);
         var handle = RigidBodyHandle.of(ship);
         Vec3 center = ServerShipUtils.getCenterOfMassWorld(ship);
@@ -123,21 +142,7 @@ public final class EnemyCannonCbcCompat {
                 inherited = new Vec3(pointVelocity.x, pointVelocity.y, pointVelocity.z);
             }
         }
-        Vector3d combined = EnemyWeaponGeometry.initialVelocity(
-                new Vector3d(fired.x, fired.y, fired.z), new Vector3d(inherited.x, inherited.y, inherited.z));
-        projectile.setDeltaMovement(new Vec3(combined.x, combined.y, combined.z));
-        // Inverse position motion includes scale, not just rotation; forward/back transformation must preserve three WORLD ticks.
-        Vector3d localVelocity = EnemyWeaponGeometry.localMotion(combined, ship.logicalPose().orientation(), ship.logicalPose().scale());
-        var hull = ship.getPlot().getBoundingBox();
-        Vector3d localPosition = hull == null
-                ? EnemyWeaponGeometry.advanceSpawn(localSafeMuzzle, localVelocity)
-                : EnemyWeaponGeometry.advanceSpawn(localSafeMuzzle, localVelocity,
-                        new Vector3d(hull.minX(), hull.minY(), hull.minZ()),
-                        new Vector3d(hull.maxX() + 1.0, hull.maxY() + 1.0, hull.maxZ() + 1.0));
-        Vector3d worldPosition = ship.logicalPose().transformPosition(localPosition, new Vector3d());
-        // Assign the final position before addFreshEntity, so the first collision query never sees the cannon position.
-        projectile.setPos(worldPosition.x, worldPosition.y, worldPosition.z);
-        EnemyProjectileLaunchGuard.attach(projectile, ship, cannonPos, fired, inherited);
+        return inherited;
     }
 
     private static boolean isFinite(Vector3d value) {

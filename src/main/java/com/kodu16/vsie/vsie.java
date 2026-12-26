@@ -38,9 +38,13 @@ public class vsie {
         // Client-only pilot preferences are loaded by NeoForge, never read from a dedicated server config.
         com.kodu16.vsie.config.SeatControlClientConfig.register(modContainer, modBus);
         com.kodu16.vsie.config.EnemyAiServerConfig.register(modContainer, modBus);
+        // Blueprint portability is controlled by the destination server, never by a client toggle.
+        com.kodu16.vsie.config.CustomDeviceServerConfig.register(modContainer, modBus);
         VsieModelBakeryLogFilter.install();
         // Install shared libraries before any world loads its saved custom devices.
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerAboutToStartEvent event) -> {
+            // Read the ordered damage table once for this server.
+            com.kodu16.vsie.config.CombatDamage.load();
             for (String error : com.kodu16.vsie.content.aeroie_custom.CustomLibraryPackages.refresh())
                 org.slf4j.LoggerFactory.getLogger(vsie.class).warn("AeroIE library: {}", error);
         });

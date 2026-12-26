@@ -6,7 +6,7 @@ import org.joml.Vector3f;
 
 /** Shared semantic descriptions for OBJ and native GeckoLib editor pivot inspection. */
 final class CustomImportantPivots {
-    record Point(String bone, Vector3f position, Component heading, Component description) { }
+    record Point(String bone, Vector3f position, Component heading, Component description, boolean warning) { }
     private static final String PREFIX = "screen.vsie.custom_turret_editor.important_pivots.";
     private CustomImportantPivots() { }
 
@@ -29,8 +29,8 @@ final class CustomImportantPivots {
 
     static Point point(String bone, Vector3f position, String role) {
         // Identify the bone separately so every annotation has a stable heading and a function line.
-        Component heading = Component.translatable(PREFIX + ("placement_origin".equals(role)
+        Component heading = Component.translatable(PREFIX + ("placement_origin".equals(role) || "missing_origin".equals(role)
                 ? "origin_heading" : "fallback_muzzle".equals(role) ? "fallback_heading" : "bone_heading"), bone);
-        return new Point(bone, position, heading, Component.translatable(PREFIX + role));
+        return new Point(bone, position, heading, Component.translatable(PREFIX + role), "missing_origin".equals(role));
     }
 }

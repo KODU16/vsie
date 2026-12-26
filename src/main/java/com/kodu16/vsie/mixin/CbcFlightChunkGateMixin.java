@@ -9,11 +9,12 @@ import rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile;
 import rbasamoyai.createbigcannons.munitions.autocannon.AbstractAutocannonProjectile;
 import rbasamoyai.createbigcannons.munitions.big_cannon.AbstractBigCannonProjectile;
 
-/** A missing terrain chunk no longer freezes CBC integration or the native autocannon lifetime. */
+/** Empty terrain must not freeze authoritative flight or the client's native visual integration. */
 @Mixin(value={AbstractCannonProjectile.class,AbstractAutocannonProjectile.class,AbstractBigCannonProjectile.class}, remap=false)
 public abstract class CbcFlightChunkGateMixin {
     @WrapOperation(method="tick",at=@At(value="INVOKE",target="Lnet/minecraft/world/level/Level;hasChunk(II)Z"))
     private boolean aeroie$keepNativeFlightTicking(Level level,int x,int z,Operation<Boolean> original) {
-        return !level.isClientSide || original.call(level,x,z);
+        // The client also has no ordinary galaxy chunks, even while its projectile entity is tracked.
+        return true;
     }
 }

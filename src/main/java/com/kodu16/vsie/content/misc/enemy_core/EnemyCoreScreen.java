@@ -4,7 +4,9 @@ import com.kodu16.vsie.network.misc.EnemyCoreSettingsC2SPacket;
 import com.kodu16.vsie.registries.ModNetworking;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
@@ -29,6 +31,8 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
     private final EnumMap<EnemySkill, EditBox> costInputs = new EnumMap<>(EnemySkill.class);
     private EditBox enemyInput, allyInput, radiusInput, normalSpeedInput, maxSpeedInput, accelerationInput;
     private EditBox capacityInput, regenerationInput, aggressionInput, maxThrustersInput;
+    private Checkbox largeShipCheckbox;
+    private boolean largeShipMode;
     private int page;
     private float interfaceScale = 1.0F;
     private int selectedSkill;
@@ -38,6 +42,7 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
         super(menu, inventory, title);
         imageWidth = 248;
         imageHeight = 346;
+        largeShipMode = menu.isLargeShipMode();
     }
 
     @Override
@@ -65,6 +70,11 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
         accelerationInput = input(155, "acceleration", 0, null, formatNumber(menu.getMaxAcceleration()), true);
         // Seventh motion row is the persistent design count used for damaged-thruster scaling.
         maxThrustersInput = input(175, "max_thrusters", 0, null, Integer.toString(menu.getMaxEnemyThrusters()), true);
+        // Keep the unsaved checkbox value when a resize rebuilds the widgets.
+        largeShipCheckbox = addRenderableWidget(Checkbox.builder(text("large_ship_mode"), font)
+                .pos(leftPos + 12, topPos + 205).selected(largeShipMode)
+                .tooltip(Tooltip.create(text("large_ship_mode.tooltip")))
+                .onValueChange((checkbox, checked) -> largeShipMode = checked).build());
         capacityInput = input(60, "energy_capacity", 1, null,
                 formatNumber(menu.getAiSettings().energyCapacity()), true);
         regenerationInput = input(88, "energy_regen", 1, null,
@@ -132,6 +142,9 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
         for (int index = 0; index < tabs.size(); index++) tabs.get(index).active = index != page;
         skillSelector.visible = page == 2;
         skillSelector.active = page == 2;
+        largeShipCheckbox.visible = page == 0;
+        largeShipCheckbox.active = page == 0;
+        if (page != 0) largeShipCheckbox.setFocused(false);
         skillSelector.setMessage(Component.translatable(selected.translationKey()));
         skillListOpen = false;
     }
@@ -158,7 +171,7 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
                 if (chances[i] > 100) throw new NumberFormatException();
             }
             ModNetworking.sendToServer(new EnemyCoreSettingsC2SPacket(menu.getBlockPosition(),
-                    enemyInput.getValue(), allyInput.getValue(), radius, speed, maxSpeed, acceleration, thrusters,
+                    enemyInput.getValue(), allyInput.getValue(), radius, speed, maxSpeed, acceleration, thrusters, largeShipMode,
                     new EnemyAiSettings(capacity, regeneration, skills, number(aggressionInput, 0)), chances));
             minecraft.player.closeContainer();
         } catch (NumberFormatException ignored) {
@@ -178,7 +191,8 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
         // Draw a scalable panel rather than stretching the old four-row texture around the added settings.
         graphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xFF444444);
         graphics.fill(leftPos + 1, topPos + 1, leftPos + imageWidth - 1, topPos + imageHeight - 1, 0xFFE0E0E0);
-        graphics.fill(leftPos + 6, topPos + 48, leftPos + imageWidth - 6, topPos + 205, 0xFFC8C8C8);
+        graphics.fill(leftPos + 6, topPos + 48, leftPos + imageWidth - 6,
+                topPos + (page == 0 ? 223 : 205), 0xFFC8C8C8);
         if (page == 3) for (int i = 0; i < 8; i++) drawDropSlot(graphics, 36, 58 + i * 18);
         for (int row = 0; row < 3; row++) for (int col = 0; col < 9; col++)
             drawDropSlot(graphics, 44 + col * 18, 238 + row * 18);
@@ -199,7 +213,7 @@ public class EnemyCoreScreen extends AbstractContainerScreen<EnemyCoreContainerM
         }
         if (page == 0) {
             graphics.drawString(font, Component.translatable("gui.vsie.enemy_core.bound_thrusters", menu.getBoundEnemyThrusters()),
-                    12, 196, 0x303030, false);
+                    12, 193, 0x303030, false);
         }
         if (page == 1) {
             // This is explicitly an opening snapshot; it must not masquerade as a live client energy meter.

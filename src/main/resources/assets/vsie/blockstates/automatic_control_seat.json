@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "minecraft:block/iron_block"
+    },
+    "facing=south": {
+      "model": "minecraft:block/iron_block"
+    },
+    "facing=east": {
+      "model": "minecraft:block/iron_block"
+    },
+    "facing=west": {
+      "model": "minecraft:block/iron_block"
+    }
+  }
+}

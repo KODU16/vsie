@@ -1,13 +1,11 @@
 package com.kodu16.vsie.content.aeroie_custom.client;
 
-import com.kodu16.vsie.content.aeroie_custom.CustomDeviceAnchor;
 import com.kodu16.vsie.content.aeroie_custom.CustomTurretBlockEntity;
 import com.kodu16.vsie.content.aeroie_custom.CustomDeviceGeoModel;
 import com.kodu16.vsie.content.aeroie_custom.CustomTurretRuntimePose;
 import com.kodu16.vsie.foundation.AlwaysRenderGeoBlockRenderer;
 import com.kodu16.vsie.content.turret.AbstractTurretBlockEntity;
 import com.kodu16.vsie.content.turret.AbstractTurretBlock;
-import com.kodu16.vsie.content.turret.client.TurretMountTransform;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
@@ -19,9 +17,20 @@ public final class CustomTurretGeoRenderer extends AlwaysRenderGeoBlockRenderer<
         super(new CustomDeviceGeoModel<>());
     }
 
+    private static void captureDiagnosticPose(CustomTurretBlockEntity turret,String phase,PoseStack stack) {
+        if(com.kodu16.vsie.content.aeroie_custom.CustomTurretDiagnostics.enabled())
+            turret.diagnosticRenderContext(phase,stack.last().pose(),net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().getPosition());
+    }
+
     @Override
     protected void rotateBlock(Direction facing, PoseStack poseStack) {
-        TurretMountTransform.apply(facing, poseStack);
+        // GeckoLib has already centered X/Z; replace ordinary face-edge offsets with the shared custom mount.
+        if (getAnimatable() != null) {
+            poseStack.mulPose(new org.joml.Matrix4f().translation(-0.5F, 0, -0.5F).mul(
+                    com.kodu16.vsie.content.aeroie_custom.CustomDevicePointTransform.mountPose(
+                            getAnimatable().getDefinition(), facing.getSerializedName())));
+            captureDiagnosticPose(getAnimatable(),"NATIVE_MOUNT",poseStack);
+        }
     }
 
     @Override
@@ -29,17 +38,17 @@ public final class CustomTurretGeoRenderer extends AlwaysRenderGeoBlockRenderer<
                        MultiBufferSource bufferSource, int packedLight, int packedOverlay) {
         // Advance once per render invocation for both sources, before GeckoLib applies its cached model pose.
         blockEntity.updateRenderedRotation(partialTick);
+        // Log the supplied ship/camera pose separately from bone angles, without changing the render matrix.
+        captureDiagnosticPose(blockEntity,"ENTRY",poseStack);
         super.render(blockEntity, partialTick, poseStack, bufferSource, packedLight, packedOverlay);
         CustomDeviceHighlight.render(poseStack, bufferSource);
         // Full GeckoLib geometry already rendered; OBJ composition is exclusive to the other source.
         if (blockEntity.getDefinition().isGeckoAsset()) return;
         poseStack.pushPose();
-        // Function: reproduce GeckoLib's centered pre-render transform before drawing the external OBJ skeleton.
-        poseStack.translate(0.5F, 0.0F, 0.5F);
-        rotateBlock(blockEntity.getBlockState().getValue(AbstractTurretBlock.FACING), poseStack);
-        float[] anchorOffset = CustomDeviceAnchor.rootPivotOffset(blockEntity.getDefinition());
-        // Function: remove the center already applied above, then anchor the authored root pivot at the mount origin.
-        poseStack.translate(anchorOffset[0] - 0.5F, anchorOffset[1], anchorOffset[2] - 0.5F);
+        // OBJ geometry uses exactly the same center and pivot as native geometry and server muzzle math.
+        poseStack.mulPose(com.kodu16.vsie.content.aeroie_custom.CustomDevicePointTransform.mountPose(
+                blockEntity.getDefinition(), blockEntity.getBlockState().getValue(AbstractTurretBlock.FACING).getSerializedName()));
+        captureDiagnosticPose(blockEntity,"OBJ_MOUNT",poseStack);
         // The same pre-render pose drives the composed geometry.
         CustomDeviceMeshRenderer.render(blockEntity.getDefinition(), blockEntity, poseStack, bufferSource, packedLight,
                 blockEntity.prevxrot, blockEntity.prevyrot, this.blockRenderTranslations);

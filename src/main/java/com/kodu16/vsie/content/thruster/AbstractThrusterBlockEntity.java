@@ -187,6 +187,7 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
             tickClientTrail(level);
             return;
         }
+        if (tickAutomaticVisual()) return;
         if (hasInitialized)
         {
             BlockPos pos = this.getBlockPos();
@@ -221,6 +222,21 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
             Initialize.initialize(level, pos, state);
             hasInitialized = true;
         }
+    }
+
+    /** Automatic cruise owns motion; the bound thruster supplies only flame, trail and audio. */
+    protected boolean tickAutomaticVisual() {
+        var automatic=com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(this,linkedControlSeatPos,0);
+        if (automatic == null) return false;
+        if (!hasInitialized) { Initialize.initialize(level,getBlockPos(),getBlockState());hasInitialized=true; }
+        var own=ServerShipUtils.getSubLevelAtBlockPos(level,getBlockPos());
+        var facing=automatic.getBlockState().getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING);
+        // The existing seat axis points backward; installation +Y is thrust, not exhaust.
+        var forward=own.logicalPose().transformNormal(new Vector3d(-facing.getStepX(),0,-facing.getStepZ()));
+        var thrustAxis=own.logicalPose().transformNormal(thrusterData.getDirectionY(),new Vector3d());
+        applyThrottleDemand(thrustAxis.dot(forward) > .25 ? 1 : 0);
+        performRaycast(level);
+        return true;
     }
 
     private Vector3d getCenterOfMassWorld(ServerSubLevel subLevel) {
@@ -265,6 +281,9 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
     }
 
     protected double applyThrottleDemand(double throttleDemand) {
+        // Stop stale output when the linked seat loses power or its chunk is unavailable.
+        if (com.kodu16.vsie.content.controlseat.LinkedPeripheralPower.mode(this, linkedControlSeatPos, 0)
+                == com.kodu16.vsie.content.controlseat.LinkedPeripheralPower.Mode.UNPOWERED) throttleDemand = 0;
         this.throttle = toThrottlePercent(throttleDemand);
         // Function: renderer state must use the same percent throttle floor as fuel consumption.
         double effectiveThrottle = this.throttle / 100.0D;
@@ -317,6 +336,13 @@ public abstract class AbstractThrusterBlockEntity extends SmartBlockEntity imple
     public List<Vec3> getTrailVerticesSnapshot() {
         return new ArrayList<>(trailVertices);
     }
+
+    /** Ordinary thrusters retain their existing opacity; enemy propulsion supplies timestamped samples. */
+    public List<Float> getTrailVertexAlphas(float partialTick) {
+        return java.util.Collections.nCopies(trailVertices.size(), 1.0F);
+    }
+    public boolean hasLiveTrailHead() { return true; }
+    public List<Integer> getTrailVertexSegments() { return java.util.Collections.nCopies(trailVertices.size(), 0); }
 
     public Vec3 getTrailWorldOffset() {
         Vec3 nozzleDirection = getTrailWorldDirection();

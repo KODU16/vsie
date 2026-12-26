@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.misc.enemy_thruster;
 
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import com.kodu16.vsie.foundation.ServerShipUtils;
 import com.kodu16.vsie.content.thruster.client.trailflame.ThrusterTrailRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -11,8 +13,27 @@ public class EnemyThrusterRenderer implements BlockEntityRenderer<EnemyThrusterB
     public EnemyThrusterRenderer(BlockEntityRendererProvider.Context context) { }
     @Override public void render(EnemyThrusterBlockEntity entity, float partialTick, PoseStack pose,
                                  MultiBufferSource buffers, int light, int overlay) {
-        ThrusterTrailRenderer.render(pose, entity, buffers, 4, EnemyThrusterBlockEntity.NOZZLE_SIDE * 0.5F,
-                1.0F, 0.12F, 0.08F, entity.getMaxTrailLength());
+        // The world pass owns both exhaust layers for tracked ships.
+        if (entity.getLevel() == null || ServerShipUtils.getSubLevelAtBlockPos(entity.getLevel(), entity.getBlockPos())
+                instanceof ClientSubLevel) return;
+        var state = com.kodu16.vsie.foundation.client.AeroIEPhotonRenderState.INSTANCE;
+        if (com.kodu16.vsie.foundation.client.AeroIEEffectRenderPolicy.active(state)) {
+            renderEffects(entity, partialTick, pose, buffers);
+            return;
+        }
+        // Covers render paths that do not pass through Sable's controller-ship wrapper.
+        if (buffers instanceof MultiBufferSource.BufferSource source) source.endBatch();
+        com.kodu16.vsie.foundation.client.AeroIEEffectRenderPolicy.renderUnlimited(state, () -> {
+            try { renderEffects(entity, partialTick, pose, buffers); }
+            finally { if (buffers instanceof MultiBufferSource.BufferSource source) source.endBatch(); }
+        });
+    }
+
+    private void renderEffects(EnemyThrusterBlockEntity entity, float partialTick, PoseStack pose, MultiBufferSource buffers) {
+        if (!com.kodu16.vsie.content.worldobj.WorldObjPreviewScope.active())
+            entity.sampleClientTrailFrame(EnemyThrusterTrailRenderPass.renderClock(partialTick));
+        ThrusterTrailRenderer.render(pose, entity, buffers, 4, EnemyThrusterBlockEntity.NOZZLE_SIDE * .5f,
+                1, .12f, .08f, entity.getMaxTrailLength(), partialTick);
         if (!entity.shouldRenderFlame()) return;
         var nozzle = entity.getBlockState().getValue(EnemyThrusterBlock.FACING).getOpposite();
         pose.pushPose();
@@ -33,7 +54,11 @@ public class EnemyThrusterRenderer implements BlockEntityRenderer<EnemyThrusterB
     @Override public AABB getRenderBoundingBox(EnemyThrusterBlockEntity entity) {
         // Include retained trail history when the nozzle itself is just outside the camera frustum.
         // Arc-length clipping keeps the complete trail inside this local sphere even on a moving sublevel.
-        return new AABB(entity.getBlockPos()).inflate(entity.getMaxTrailLength() + 0.5);
+        return new AABB(entity.getBlockPos()).inflate(entity.getRetainedTrailReach() + 0.5);
     }
-    @Override public int getViewDistance() { return 256; }
+    @Override public boolean shouldRender(EnemyThrusterBlockEntity entity, net.minecraft.world.phys.Vec3 camera) {
+        return !entity.isRemoved() && entity.getLevel() != null && entity.getMaxTrailLength() > 0;
+    }
+    @Override public boolean shouldRenderOffScreen(EnemyThrusterBlockEntity entity) { return true; }
+    @Override public int getViewDistance() { return Integer.MAX_VALUE; }
 }

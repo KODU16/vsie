@@ -55,6 +55,7 @@ public class HeavyTurretC2SPacket implements CustomPacketPayload {
                 sender.sendSystemMessage(Component.translatable("message.vsie.network.invalid_turret", pos.toShortString()));
                 return;
             }
+            if (heavyturret.isEnemyControlled()) return;
             if (changetype == 5) {
                 // Function: heavy turrets reuse the same block-damage checkbox semantics as ordinary turrets.
                 heavyturret.toggleBreaksBlocksEnabled();

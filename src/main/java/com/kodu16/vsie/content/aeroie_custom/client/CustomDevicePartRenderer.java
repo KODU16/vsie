@@ -28,7 +28,11 @@ public final class CustomDevicePartRenderer extends BlockEntityWithoutLevelRende
         }, vsieItems.CUSTOM_DEVICE_PART.get());
     }
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> CustomDeviceIcons.clear());
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> {
+            // Release stale model identities before rendering the new resource pack.
+            CustomDeviceIcons.clear();
+            com.kodu16.vsie.foundation.GeoBoneBuffers.clear();
+        });
     }
     @Override public void renderByItem(ItemStack stack, ItemDisplayContext context, PoseStack poses, MultiBufferSource buffers, int light, int overlay) {
         var icon = CustomDeviceIcons.icon(stack); var pose = poses.last();

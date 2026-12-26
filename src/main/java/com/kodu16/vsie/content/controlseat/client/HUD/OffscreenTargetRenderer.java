@@ -24,7 +24,15 @@ public final class OffscreenTargetRenderer {
 
     public static void render(GuiGraphics graphics, TargetIndicatorLayout.Placement placement,
                               Vector3f viewDirection, List<Component> rows) {
+        render(graphics, placement, viewDirection, rows, false);
+    }
+
+    public static void render(GuiGraphics graphics, TargetIndicatorLayout.Placement placement,
+                              Vector3f viewDirection, List<Component> rows, boolean wreck) {
         var mc = Minecraft.getInstance();
+        // Offscreen tracking carries the same wreck state as the onscreen frame and labels.
+        int bright = wreck ? com.kodu16.vsie.foundation.EnemyWreckState.COLOR : BRIGHT;
+        int dim = wreck ? 0xB0999999 : DIM;
         int width = graphics.guiWidth(), height = graphics.guiHeight();
         // Scale the model, text and their offsets together to keep a stable compact layout.
         float scale = TargetIndicatorLayout.modelScale(width, height);
@@ -43,9 +51,9 @@ public final class OffscreenTargetRenderer {
             BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
             // Two perpendicular dart planes meet along their long axis, giving an actual cross-shaped section.
             Vector3f tip = new Vector3f(0, -TargetIndicatorLayout.MODEL_LENGTH, 0), notch = new Vector3f(0, -5, 0);
-            fin(buffer, arrow, tip, new Vector3f(6, 0, 0), notch, new Vector3f(-6, 0, 0), BRIGHT);
-            fin(buffer, arrow, tip, new Vector3f(0, 0, 6), notch, new Vector3f(0, 0, -6), DIM);
-            line(buffer, arrow, new Vector3f(), tip, BRIGHT);
+            fin(buffer, arrow, tip, new Vector3f(6, 0, 0), notch, new Vector3f(-6, 0, 0), bright);
+            fin(buffer, arrow, tip, new Vector3f(0, 0, 6), notch, new Vector3f(0, 0, -6), dim);
+            line(buffer, arrow, new Vector3f(), tip, bright);
             BufferUploader.drawWithShader(buffer.buildOrThrow());
         } finally {
             RenderSystem.enableCull();

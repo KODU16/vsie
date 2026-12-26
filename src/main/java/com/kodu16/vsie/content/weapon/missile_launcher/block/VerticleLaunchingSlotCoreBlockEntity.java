@@ -84,6 +84,14 @@ public class VerticleLaunchingSlotCoreBlockEntity extends AbstractWeaponBlockEnt
         if (level == null || level.isClientSide) {
             return;
         }
+        // Cancel an autonomous burst immediately when its owning seat loses power.
+        if (!hasControlSeatPower()) {
+            cancelBurst();
+            clearPendingBurstStart();
+            getData().isfiring = false;
+            syncLinkedSlotActivation(level, false);
+            return;
+        }
         boolean capActive = isActiveForChannels(armedChannelEncode);
         tickFireCooldown(pendingBurstStart || burstInProgress);
         syncLinkedSlotActivation(level, capActive);
@@ -205,6 +213,8 @@ public class VerticleLaunchingSlotCoreBlockEntity extends AbstractWeaponBlockEnt
                 return LaunchAttemptResult.NO_AMMO;
             }
             BasicMissileEntity missile = new BasicMissileEntity(vsieEntities.BASIC_MISSILE.get(), level);
+            // Keep vertical launches separate from the direct launcher.
+            missile.setVerticalLaunch();
             Vec3 launchDirection = getLaunchWorldDirection(level, slotPos);
             missile.setTarget(getData().targetship);
             missile.setLaunchSubLevel(ServerShipUtils.getSubLevelAtBlockPos(level, slotPos));

@@ -24,6 +24,7 @@ public class EnemyCoreContainerMenu extends AbstractContainerMenu {
     // The opening snapshot carries design count and current working bindings separately.
     private final int maxEnemyThrusters;
     private final int boundEnemyThrusters;
+    private final boolean largeShipMode;
     private final EnemyAiSettings aiSettings;
     private final double skillEnergy;
 
@@ -39,6 +40,7 @@ public class EnemyCoreContainerMenu extends AbstractContainerMenu {
             double maxAcceleration,
             int maxEnemyThrusters,
             int boundEnemyThrusters,
+            boolean largeShipMode,
             EnemyAiSettings aiSettings,
             double skillEnergy, net.neoforged.neoforge.items.IItemHandler dropInventory, double[] dropChances
     ) {
@@ -54,6 +56,7 @@ public class EnemyCoreContainerMenu extends AbstractContainerMenu {
         this.maxAcceleration = maxAcceleration;
         this.maxEnemyThrusters = maxEnemyThrusters;
         this.boundEnemyThrusters = boundEnemyThrusters;
+        this.largeShipMode = largeShipMode;
         // Snapshot configuration and energy separately so reopening never refills the runtime pool.
         this.aiSettings = aiSettings;
         this.skillEnergy = skillEnergy;
@@ -98,6 +101,7 @@ public class EnemyCoreContainerMenu extends AbstractContainerMenu {
 
     public int getMaxEnemyThrusters() { return maxEnemyThrusters; }
     public int getBoundEnemyThrusters() { return boundEnemyThrusters; }
+    public boolean isLargeShipMode() { return largeShipMode; }
 
     public double getMaxSpeed() {
         return maxSpeed;

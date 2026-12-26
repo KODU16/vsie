@@ -58,8 +58,10 @@ class BlockContactPrecisionTest {
         assertFalse(damage.contains(".levelEvent("));
         assertTrue(damage.contains("getChunkNow"));
         assertFalse(damage.contains(".getChunk("));
-        int batch=cache.indexOf("if (cache.editBatchDepth > 0)");
-        int clone=cache.indexOf("current.cells().clone()",batch);
-        assertTrue(batch>=0 && clone>batch && cache.substring(batch,clone).contains("return;"));
+        // Batch edits now deduplicate invalidation before the live chunk is resampled.
+        int batch=cache.indexOf("if (cache.editBatchDepth > 0 && !cache.editedChunks.add(key)) return;");
+        int invalidate=cache.indexOf("cache.invalidate(key);",batch);
+        assertTrue(batch>=0 && invalidate>batch);
+        assertTrue(cache.contains("if (--cache.editBatchDepth == 0) cache.editedChunks.clear();"));
     }
 }

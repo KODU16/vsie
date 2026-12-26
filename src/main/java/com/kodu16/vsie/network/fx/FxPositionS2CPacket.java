@@ -105,6 +105,19 @@ public class FxPositionS2CPacket implements CustomPacketPayload {
         return allowMulti;
     }
 
+    // Preserve the world position for ordinary effects and send the exact ship-local anchor for shields.
+    public record Anchor(java.util.UUID ship, net.minecraft.world.phys.Vec3 point, Quaternionf orientation) {}
+    private Anchor anchor;
+    public Anchor anchor() { return anchor; }
+
+    public FxPositionS2CPacket follow(dev.ryanhcode.sable.sublevel.SubLevel ship) {
+        var pose = ship.logicalPose();
+        var local = pose.transformPositionInverse(new org.joml.Vector3d(x,y,z), new org.joml.Vector3d());
+        anchor = new Anchor(ship.getUniqueId(), new net.minecraft.world.phys.Vec3(local.x,local.y,local.z),
+                new Quaternionf(pose.orientation()).invert().mul(rotation));
+        return this;
+    }
+
     public void encode(FriendlyByteBuf buffer) {
         buffer.writeResourceLocation(fx);
         buffer.writeDouble(x);
@@ -123,6 +136,14 @@ public class FxPositionS2CPacket implements CustomPacketPayload {
         buffer.writeBoolean(forceDead);
         // Function: let selected Photon position FX instances overlap instead of sharing the per-block cache gate.
         buffer.writeBoolean(allowMulti);
+        if (fx.getPath().equals("shield_open")) {
+            buffer.writeBoolean(anchor != null);
+            if (anchor != null) {
+                buffer.writeUUID(anchor.ship());
+                buffer.writeVec3(anchor.point());
+                buffer.writeQuaternion(anchor.orientation());
+            }
+        }
     }
 
     public static FxPositionS2CPacket decode(FriendlyByteBuf buf) {
@@ -137,7 +158,10 @@ public class FxPositionS2CPacket implements CustomPacketPayload {
         Vector3f scale = new Vector3f(buf.readFloat(), buf.readFloat(), buf.readFloat());
         boolean forceDead = buf.readBoolean();
         boolean allowMulti = buf.readBoolean();
-        return new FxPositionS2CPacket(fx, x, y, z, velocityX, velocityY, velocityZ, rotation, scale, forceDead, allowMulti);
+        var packet = new FxPositionS2CPacket(fx, x, y, z, velocityX, velocityY, velocityZ, rotation, scale, forceDead, allowMulti);
+        if (fx.getPath().equals("shield_open") && buf.readBoolean())
+            packet.anchor = new Anchor(buf.readUUID(), buf.readVec3(), buf.readQuaternion());
+        return packet;
     }
 
     // NeoForge 1.21.1 client payload entry point.

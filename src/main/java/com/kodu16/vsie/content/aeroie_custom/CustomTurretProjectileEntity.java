@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
+import com.kodu16.vsie.config.CombatDamage;
+
 import com.kodu16.vsie.content.bullet.AbstractBulletEntity;
 import com.kodu16.vsie.content.bullet.BulletData;
 import com.lowdragmc.photon.client.fx.EntityEffectExecutor;
@@ -46,11 +48,16 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
     private CustomProjectileModel clientModel;
     private net.minecraft.core.BlockPos modelSourcePos = net.minecraft.core.BlockPos.ZERO;
 
-    private double configuredSpeed = 6.0D;
+    private double configuredSpeed = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_SPEED;
     private float configuredScale = 1.0F;
     private float configuredDamage = 15.0F;
+    private String damageId = "";
+    private boolean fromWeapon;
+    private CombatDamage profile() { return CombatDamage.custom(fromWeapon,damageId,"projectile"); }
     private float configuredExplosionRadius;
-    private int configuredLifetimeTicks = 20 * 15;
+    // Persist the original seconds so impacts use a one-shot, whole-block distance.
+    private double configuredPenetrationSeconds;
+    private int configuredLifetimeTicks = com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_LIFETIME;
     private String configuredProjectileFx = "";
     private float configuredProjectileFxScale = 1.0F;
     private final float[] configuredProjectileFxRotation = new float[]{0.0F, 0.0F, 0.0F};
@@ -65,14 +72,30 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
 
     public void configure(CustomDeviceDefinition definition, net.minecraft.core.BlockPos sourcePos) {
         modelSourcePos = sourcePos.immutable();
+        double strength=1.0D;
+        if (level() instanceof net.minecraft.server.level.ServerLevel server
+                && server.getBlockEntity(sourcePos) instanceof com.kodu16.vsie.content.weapon.AbstractWeaponBlockEntity weapon
+                && !weapon.isEnergyWeapon()) {
+            var owner=weapon.automaticOwner();
+            if (owner != null) strength=owner.weaponStrength();
+        } else if (level().getBlockEntity(sourcePos) instanceof CustomTurretBlockEntity turret
+                && !turret.isEnergyTurret()) {
+            var owner=com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatBlockEntity.owner(
+                    turret,turret.getLinkedControlSeatPos(),3);
+            if (owner != null) strength=owner.weaponStrength();
+        }
         configuredModel = definition.projectileModel.enabled() ? definition.projectileModel.toTag() : new CompoundTag();
         entityData.set(DATA_MODEL, configuredModel);
         // Function: definitions store blocks/second while entities advance in blocks/tick.
         configuredSpeed = definition.projectileSpeedBlocksPerSecond / 20.0D;
         configuredScale = definition.projectileScale;
+        // Persist the launcher identity when a managed flight loses its source block.
+        fromWeapon = "weapon".equals(definition.deviceType);
+        damageId = definition.id;
         configuredDamage = definition.projectileDamage;
-        configuredExplosionRadius = definition.projectileExplosionRadius;
-        configuredLifetimeTicks = definition.projectileLifetimeTicks;
+        configuredExplosionRadius = (float)(definition.projectileExplosionRadius*strength);
+        configuredPenetrationSeconds = definition.projectilePenetrationSeconds*strength;
+        configuredLifetimeTicks = Math.max(1,(int)Math.ceil(definition.projectileLifetimeTicks*strength));
         configuredProjectileFx = definition.projectileFx.fx;
         configuredProjectileFxScale = definition.projectileFx.scale;
         System.arraycopy(definition.projectileFx.rotation, 0, configuredProjectileFxRotation, 0,
@@ -148,22 +171,33 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
     @Override
     protected void onHitEntity(EntityHitResult result) {
         Entity target = result.getEntity();
-        target.hurt(level().damageSources().generic(), configuredDamage);
+        profile().hit(target,level().damageSources().generic(),configuredDamage);
+        penetrate(result.getLocation(), null);
         explode(result.getLocation());
         discard();
     }
 
     @Override
     protected void onHitBlock(BlockHitResult result) {
+        penetrate(result.getLocation(), result.getBlockPos());
         explode(result.getLocation());
         discard();
     }
 
+    private void penetrate(net.minecraft.world.phys.Vec3 contact, net.minecraft.core.BlockPos directHit) {
+        // Settle the complete terrain path at contact; the projectile never survives for this duration.
+        var profile = profile();
+        if (!breaksBlocksEnabled() || !profile.blocks() || !(level() instanceof ServerLevel server)) return;
+        double distance = Math.floor(configuredSpeed * 20.0D * configuredPenetrationSeconds * profile.depth());
+        if (distance >= 1 && getDeltaMovement().lengthSqr() > 1E-12)
+            com.kodu16.vsie.foundation.projectile.PenetrationBlockDamage.destroy(server,contact,
+                    getDeltaMovement().normalize().scale(distance),1,profile.size(0),directHit);
+        else if (profile.radius() > 0 && directHit != null)
+            profile.area(server,directHit,0,p -> breakBlockAsMined(server,p));
+    }
+
     private void explode(net.minecraft.world.phys.Vec3 position) {
-        if (configuredExplosionRadius > 0.0F && level() instanceof ServerLevel serverLevel) {
-            serverLevel.explode(this, position.x, position.y, position.z, configuredExplosionRadius,
-                    false, Level.ExplosionInteraction.NONE);
-        }
+        profile().blast(level(),this,position,configuredExplosionRadius);
     }
 
     @Override
@@ -171,9 +205,9 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
         super.defineSynchedData(builder);
         // Function: client motion and rendering read the definition-authored speed, scale and lifetime at spawn.
         builder.define(DATA_MODEL, new CompoundTag());
-        builder.define(DATA_SPEED, 6.0F);
+        builder.define(DATA_SPEED, (float) com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_SPEED);
         builder.define(DATA_SCALE, 1.0F);
-        builder.define(DATA_LIFETIME, 20 * 15);
+        builder.define(DATA_LIFETIME, com.kodu16.vsie.foundation.projectile.ProjectileBallistics.BULLET_LIFETIME);
         builder.define(DATA_PROJECTILE_FX, "");
         builder.define(DATA_PROJECTILE_FX_SCALE, 1.0F);
         builder.define(DATA_PROJECTILE_FX_ROT_X, 0.0F);
@@ -212,8 +246,11 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
         tag.putLong("CustomModelSourcePos", modelSourcePos.asLong());
         tag.putDouble("CustomSpeed", configuredSpeed);
         tag.putFloat("CustomScale", configuredScale);
+        tag.putString("DamageId",damageId);
+        tag.putBoolean("DamageWeapon",fromWeapon);
         tag.putFloat("CustomDamage", configuredDamage);
         tag.putFloat("CustomExplosionRadius", configuredExplosionRadius);
+        tag.putDouble("CustomPenetrationSeconds", configuredPenetrationSeconds);
         tag.putInt("CustomLifetime", configuredLifetimeTicks);
         tag.putString("CustomProjectileFx", configuredProjectileFx);
         tag.putFloat("CustomProjectileFxScale", configuredProjectileFxScale);
@@ -230,8 +267,11 @@ public final class CustomTurretProjectileEntity extends AbstractBulletEntity {
         entityData.set(DATA_MODEL, configuredModel);
         if (tag.contains("CustomSpeed")) configuredSpeed = tag.getDouble("CustomSpeed");
         if (tag.contains("CustomScale")) configuredScale = tag.getFloat("CustomScale");
+        damageId = tag.getString("DamageId");
+        fromWeapon = tag.getBoolean("DamageWeapon");
         if (tag.contains("CustomDamage")) configuredDamage = tag.getFloat("CustomDamage");
         if (tag.contains("CustomExplosionRadius")) configuredExplosionRadius = tag.getFloat("CustomExplosionRadius");
+        configuredPenetrationSeconds = tag.getDouble("CustomPenetrationSeconds");
         if (tag.contains("CustomLifetime")) configuredLifetimeTicks = tag.getInt("CustomLifetime");
         if (tag.contains("CustomProjectileFx")) {
             configuredProjectileFx = tag.getString("CustomProjectileFx");

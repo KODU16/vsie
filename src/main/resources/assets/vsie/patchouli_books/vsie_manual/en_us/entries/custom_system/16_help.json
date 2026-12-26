@@ -1,0 +1,28 @@
+{
+  "name": "16 · Troubleshooting Checklist",
+  "icon": "minecraft:book",
+  "category": "vsie:custom_system",
+  "sortnum": 16,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Missing Models",
+      "text": "Definition not found: save first, then check type filters and folders. OBJ invisible: confirm the OBJ / MTL / PNG trio and that the material's texture path is intact. GeckoLib import failed: compare against that type's bone requirement and check that the PNG dimensions match the model.$(br2)If the preview looks wrong, reload or reselect. The working folder is AeroIE_custom in the game directory, not a world-save folder."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Placed but Not Working",
+      "text": "Check in this order: device type → functional groups and numbering → emission point positions and directions → Control Seat link → energy, ammo, or fuel → cooldown and firepoint interval.$(br2)Ammo needs a valid item ID and fuel tags need the leading #. A healthy preview does not mean the device is linked, powered, or loaded.$(br2)Get one firepoint working before extending the setup."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Permissions and Crafting",
+      "text": "Editor or placer won't open: confirm permission level 2. Your part is missing from the bench: confirm the definition is saved and the ingredient IDs are valid, then make the server re-read it (/aeroie refresh_custom_devices, or reconnect).$(br2)The bench lists only loadable definitions, so parts with missing models or textures never appear."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Missing Resources After Sharing",
+      "text": "Never send just the .turret.json. Export the selected definitions as a ZIP, put it in the other instance's AeroIE folder, and click Scan / Load.$(br2)For multiplayer, install the full package on the server; connected clients receive it automatically. If things are still missing, compare package names and versions, and confirm that definition was actually selected during export."
+    }
+  ]
+}

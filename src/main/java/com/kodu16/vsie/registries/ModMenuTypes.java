@@ -109,6 +109,11 @@ public class ModMenuTypes {
                 return new ElectroMagnetRailCoreContainerMenu(windowId, inv, core);
             }));
 
+    // Send an authoritative settings snapshot, independent of block-entity delivery ordering.
+    public static final DeferredHolder<MenuType<?>, MenuType<com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatMenu>> AUTOMATIC_CONTROL_SEAT_MENU =
+            MENUS.register("automatic_control_seat", () -> IMenuTypeExtension.create((id, inv, data) ->
+                    new com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatMenu(id, inv, data.readBlockPos(), data.readNbt())));
+
     public static final DeferredHolder<MenuType<?>, MenuType<EnemyCoreContainerMenu>> ENEMY_CORE_MENU = MENUS.register("enemy_core_menu",
             () -> IMenuTypeExtension.create((windowId, inventory, data) -> {
                 BlockPos pos = data.readBlockPos();
@@ -121,20 +126,21 @@ public class ModMenuTypes {
                 double acceleration = data.readDouble();
                 int maxThrusters = data.readVarInt();
                 int boundThrusters = data.readVarInt();
+                boolean largeShipMode = data.readBoolean();
                 var ai = EnemyAiData.read(data.readNbt());
                 double energy = data.readDouble();
                 // Real slot contents arrive through vanilla menu synchronization.
                 double[] chances = new double[8];
                 for (int i = 0; i < chances.length; i++) chances[i] = data.readDouble();
                 // Function: carry all editable settings in the opening payload for an exact client snapshot.
-                return new EnemyCoreContainerMenu(windowId, inventory, pos, enemy, ally, radius, speed, maxSpeed, acceleration, maxThrusters, boundThrusters, ai, energy, new net.neoforged.neoforge.items.ItemStackHandler(8), chances);
+                return new EnemyCoreContainerMenu(windowId, inventory, pos, enemy, ally, radius, speed, maxSpeed, acceleration, maxThrusters, boundThrusters, largeShipMode, ai, energy, new net.neoforged.neoforge.items.ItemStackHandler(8), chances);
             }));
 
     // Trail length is an opening snapshot, independent of client block-entity arrival order.
     public static final DeferredHolder<MenuType<?>, MenuType<com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterContainerMenu>> ENEMY_THRUSTER_MENU = MENUS.register("enemy_thruster_menu",
             () -> IMenuTypeExtension.create((id, inventory, data) ->
                     new com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterContainerMenu(id, inventory,
-                            data.readBlockPos(), data.readDouble())));
+                            data.readBlockPos(), data.readDouble(), data.readDouble())));
 
     public static final DeferredHolder<MenuType<?>, MenuType<EnemyCannonContainerMenu>> ENEMY_CANNON_MENU = MENUS.register("enemy_cannon_menu",
             () -> IMenuTypeExtension.create((windowId, inventory, data) -> {

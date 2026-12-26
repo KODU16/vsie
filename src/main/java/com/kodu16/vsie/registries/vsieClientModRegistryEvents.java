@@ -85,6 +85,8 @@ public class vsieClientModRegistryEvents {
         // Enemy thrusters expose only a maximum trail length setting.
         event.register(ModMenuTypes.ENEMY_THRUSTER_MENU.get(), com.kodu16.vsie.content.misc.enemy_thruster.EnemyThrusterScreen::new);
         event.register(ModMenuTypes.ENEMY_CORE_MENU.get(), EnemyCoreScreen::new);
+        event.register(ModMenuTypes.AUTOMATIC_CONTROL_SEAT_MENU.get(),
+                com.kodu16.vsie.content.controlseat.automatic.AutomaticControlSeatScreen::new);
         event.register(ModMenuTypes.ENEMY_CANNON_MENU.get(), EnemyCannonScreen::new);
         event.register(ModMenuTypes.ENEMY_AUTOCANNON_MENU.get(), EnemyAutocannonScreen::new);
     }

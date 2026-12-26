@@ -14,22 +14,21 @@ public final class CustomLibraryScreen extends CrispScreen {
     private final Screen parent;
     private List<CustomLibraryPackages.Selection> entries = List.of();
     private final Set<CustomLibraryPackages.Selection> selected = new HashSet<>();
-    private EditBox search, name;
+    private EditBox search;
+    private String packageName = "", packageId = "";
     private int left, right, top, bottom, scroll;
     private boolean busy;
     private Component status = Component.translatable("screen.vsie.library.hint");
     public CustomLibraryScreen(Screen parent) { super(Component.translatable("screen.vsie.library.title")); this.parent = parent; }
-    private Component text(String key) { return Component.translatable("screen.vsie.library." + key); }
+    private static Component text(String key) { return Component.translatable("screen.vsie.library." + key); }
     @Override protected void init() {
         left = Math.max(10, (width - 680) / 2); right = width - left; top = 72; bottom = height - 80;
-        String query = search == null ? "" : search.getValue(), filename = name == null ? "shared_models" : name.getValue();
+        String query = search == null ? "" : search.getValue();
         search = new EditBox(font, left, 30, right - left - 186, 20, text("search"));
         search.setValue(query); search.setResponder(value -> scroll = 0); addRenderableWidget(search);
         addRenderableWidget(CustomEditorTheme.buttonBuilder(text("all"), b -> selected.addAll(filtered())).bounds(right - 180, 30, 86, 20).build());
         addRenderableWidget(CustomEditorTheme.buttonBuilder(text("none"), b -> selected.clear()).bounds(right - 90, 30, 90, 20).build());
-        name = new EditBox(font, left, height - 58, Math.max(90, right - left - 284), 20, text("name"));
-        name.setMaxLength(64); name.setValue(filename); addRenderableWidget(name);
-        addRenderableWidget(CustomEditorTheme.buttonBuilder(text("export"), b -> export()).bounds(right - 278, height - 58, 88, 20).build());
+        addRenderableWidget(CustomEditorTheme.buttonBuilder(text("export"), b -> openExportDialog()).bounds(right - 278, height - 58, 88, 20).build());
         addRenderableWidget(CustomEditorTheme.buttonBuilder(text("refresh"), b -> refresh(true)).bounds(right - 186, height - 58, 96, 20).build());
         addRenderableWidget(CustomEditorTheme.buttonBuilder(text("back"), b -> onClose()).bounds(right - 86, height - 58, 86, 20).build());
         if (entries.isEmpty() && !busy) refresh(false);
@@ -52,18 +51,31 @@ public final class CustomLibraryScreen extends CrispScreen {
             if (reload) minecraft.reloadResourcePacks();
         }));
     }
-    private void export() {
+    private void openExportDialog() {
         if (busy) return;
-        String filename = name.getValue().trim();
+        if (selected.isEmpty()) {
+            status = text("empty_selection");
+            return;
+        }
+        minecraft.setScreen(new ExportDialog(this));
+    }
+
+    private void export(String name, String id) {
+        packageName = name;
+        packageId = id;
         List<CustomLibraryPackages.Selection> chosen = entries.stream().filter(selected::contains).toList();
         var resources = minecraft.getResourceManager();
         busy = true; status = text("working");
         CompletableFuture.supplyAsync(() -> {
             try {
-                return CustomLibraryPackages.export(filename, chosen, new LibraryFxAssets(id -> {
-                    var resource = resources.getResource(id);
+                return CustomLibraryPackages.export(name, id, chosen, new LibraryFxAssets(location -> {
+                    var resource = resources.getResource(location);
                     if (resource.isEmpty()) return null;
-                    try (var in = resource.get().open()) {
+                    var asset = resource.get();
+                    // Include user resource packs and imported library assets; installed mods supply their own built-ins.
+                    if (!asset.sourcePackId().startsWith("file/")
+                            && !location.getNamespace().startsWith("aeroie_library_")) return null;
+                    try (var in = asset.open()) {
                         byte[] bytes = in.readNBytes(8 * 1024 * 1024 + 1);
                         if (bytes.length > 8 * 1024 * 1024) throw new java.io.IOException("Photon asset too large");
                         return bytes;
@@ -121,4 +133,60 @@ public final class CustomLibraryScreen extends CrispScreen {
         return super.mouseScrolled(x, y, dx, dy);
     }
     @Override public void onClose() { if (!busy) minecraft.setScreen(parent); }
+
+    /** Collect both manifest fields before starting the asynchronous export. */
+    private static final class ExportDialog extends CrispScreen {
+        private final CustomLibraryScreen parent;
+        private EditBox name, id;
+        private Button confirm;
+        private int left, top, panelWidth;
+
+        private ExportDialog(CustomLibraryScreen parent) {
+            super(text("export"));
+            this.parent = parent;
+        }
+
+        @Override protected void init() {
+            panelWidth = Math.min(300, width - 20);
+            left = (width - panelWidth) / 2;
+            top = (height - 132) / 2;
+            name = field(top + 34, "name", name == null ? parent.packageName : name.getValue(), 64);
+            id = field(top + 70, "id", id == null ? parent.packageId : id.getValue(), 128);
+            confirm = addRenderableWidget(CustomEditorTheme.buttonBuilder(text("export"), b -> {
+                parent.export(name.getValue(), id.getValue());
+                onClose();
+            }).bounds(left + panelWidth - 174, top + 106, 80, 20).build());
+            addRenderableWidget(CustomEditorTheme.buttonBuilder(Component.translatable("gui.cancel"), b -> onClose())
+                    .bounds(left + panelWidth - 88, top + 106, 80, 20).build());
+            name.setResponder(value -> updateConfirm());
+            id.setResponder(value -> updateConfirm());
+            updateConfirm();
+            setInitialFocus(name);
+        }
+
+        private EditBox field(int y, String label, String value, int limit) {
+            var field = new EditBox(font, left + 10, y, panelWidth - 20, 19, text(label));
+            field.setMaxLength(limit);
+            field.setValue(value);
+            return addRenderableWidget(field);
+        }
+
+        private void updateConfirm() {
+            confirm.active = CustomLibraryPackages.validName(name.getValue()) && CustomLibraryPackages.validId(id.getValue());
+        }
+
+        @Override public void render(GuiGraphics g, int mx, int my, float delta) {
+            renderBackground(g, mx, my, delta);
+            CustomEditorTheme.panel(g, left, top, panelWidth, 132);
+            g.drawString(font, title, left + 10, top + 8, 0xFF87CEFA, false);
+            g.drawString(font, text("name"), left + 10, top + 23, 0xFFAAC3C1, false);
+            g.drawString(font, text("id"), left + 10, top + 59, 0xFFAAC3C1, false);
+            if (!name.getValue().isEmpty() && !CustomLibraryPackages.validName(name.getValue()))
+                g.drawString(font, CustomDefinitionFolders.clipped(font, text("invalid_name"), panelWidth - 20),
+                        left + 10, top + 92, 0xFFFF9696, false);
+            super.render(g, mx, my, delta);
+        }
+
+        @Override public void onClose() { minecraft.setScreen(parent); }
+    }
 }

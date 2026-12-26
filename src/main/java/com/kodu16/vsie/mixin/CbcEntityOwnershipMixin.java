@@ -31,7 +31,8 @@ public abstract class CbcEntityOwnershipMixin {
 
     @Inject(method="isAlwaysTicking",at=@At("HEAD"),cancellable=true)
     private void aeroie$cbcStaysActive(CallbackInfoReturnable<Boolean> result) {
-        if ((Object)this instanceof CbcCachedEntity && !((Entity)(Object)this).level().isClientSide) result.setReturnValue(true);
+        // Both persistent server sections and transient client sections otherwise stop ticking empty-space shots.
+        if ((Object)this instanceof CbcCachedEntity) result.setReturnValue(true);
     }
     @Inject(method="shouldBeSaved",at=@At("HEAD"),cancellable=true)
     private void aeroie$cbcUsesIndependentSave(CallbackInfoReturnable<Boolean> result) {

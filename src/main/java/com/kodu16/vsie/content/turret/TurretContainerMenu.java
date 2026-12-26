@@ -30,8 +30,8 @@ public class TurretContainerMenu extends AbstractContainerMenu {
 
         if (hasAmmoSlots) {
             // Function: non-energy turrets expose one horizontal 9-slot ammo row in the shared turret GUI.
-            for (int col = 0; col < INTERNAL_SLOT_COUNT; col++) {
-                this.addSlot(new SlotItemHandler(be, col, INTERNAL_SLOT_X + col * 18, INTERNAL_SLOT_Y));
+            for (int col = 0; col < internalCount(); col++) {
+                this.addSlot(new SlotItemHandler(be, col, INTERNAL_SLOT_X + col % 9 * 18, outputY() + col / 9 * 18));
             }
             addPlayerInventorySlots(playerInv);
         }
@@ -42,12 +42,12 @@ public class TurretContainerMenu extends AbstractContainerMenu {
         for (int row = 0; row < PLAYER_INVENTORY_ROWS; row++) {
             for (int col = 0; col < PLAYER_INVENTORY_COLUMNS; col++) {
                 this.addSlot(new Slot(playerInv, PLAYER_INVENTORY_START_SLOT + col + row * PLAYER_INVENTORY_COLUMNS,
-                        PLAYER_INVENTORY_X + col * 18, PLAYER_INVENTORY_Y + row * 18));
+                        PLAYER_INVENTORY_X + col * 18, inventoryY() + row * 18));
             }
         }
         for (int col = 0; col < PLAYER_INVENTORY_COLUMNS; col++) {
             this.addSlot(new Slot(playerInv, PLAYER_HOTBAR_START_SLOT + col,
-                    PLAYER_INVENTORY_X + col * 18, PLAYER_HOTBAR_Y));
+                    PLAYER_INVENTORY_X + col * 18, hotbarY()));
         }
     }
 
@@ -58,6 +58,18 @@ public class TurretContainerMenu extends AbstractContainerMenu {
 
     public AbstractTurretBlockEntity getBlockEntity() {
         return blockEntity;
+    }
+
+    // Reject shift-click merges into existing output stacks as well as empty slots.
+    // Share coordinates between the menu slots and the client background.
+    public int internalCount() { return isMining() ? 27 : INTERNAL_SLOT_COUNT; }
+    public int outputY() { return isMining() ? 146 : INTERNAL_SLOT_Y; }
+    public int inventoryY() { return isMining() ? 219 : PLAYER_INVENTORY_Y; }
+    public int hotbarY() { return isMining() ? 277 : PLAYER_HOTBAR_Y; }
+
+    public boolean isMining() {
+        return blockEntity instanceof com.kodu16.vsie.content.aeroie_custom.CustomTurretBlockEntity custom
+                && custom.getDefinition().isMining();
     }
 
     public boolean hasAmmoSlots() {
@@ -77,11 +89,11 @@ public class TurretContainerMenu extends AbstractContainerMenu {
 
         ItemStack stack = slot.getItem();
         ItemStack original = stack.copy();
-        if (index < INTERNAL_SLOT_COUNT) {
-            if (!moveItemStackTo(stack, INTERNAL_SLOT_COUNT, this.slots.size(), true)) {
+        if (index < internalCount()) {
+            if (!moveItemStackTo(stack, internalCount(), this.slots.size(), true)) {
                 return ItemStack.EMPTY;
             }
-        } else if (!moveItemStackTo(stack, 0, INTERNAL_SLOT_COUNT, false)) {
+        } else if (isMining() || !moveItemStackTo(stack, 0, internalCount(), false)) {
             return ItemStack.EMPTY;
         }
         if (stack.isEmpty()) {

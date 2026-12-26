@@ -29,7 +29,9 @@ public final class CustomDeviceCommands {
                 // Operators can rescan newly copied ZIPs without restarting or reconnecting everyone.
                 .then(Commands.literal("sync_custom_library").executes(context -> {
                     com.kodu16.vsie.content.aeroie_custom.sync.ServerLibrarySync.refresh(context.getSource().getServer());
-                    context.getSource().sendSuccess(() -> Component.translatable("message.vsie.server_library.refresh"), false);
+                    // Keep manual refresh notices consistent with automatic network synchronization.
+                    context.getSource().sendSuccess(() -> Component.translatable("message.vsie.server_library.refresh")
+                            .withStyle(net.minecraft.ChatFormatting.AQUA), false);
                     return Command.SINGLE_SUCCESS;
                 }))
                 .then(Commands.literal("refresh_custom_devices")

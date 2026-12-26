@@ -40,7 +40,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 public final class ModNetworking {
-    // Nearby ship packets now include optional blueprint labels; both endpoints need this protocol.
+    // Nearby ship snapshots include explicit wreck classification; both endpoints use this protocol.
     // Coupling status adds a mode mask to the seat status payload.
     // Nearby ship snapshots now include speed; reject peers using the previous payload layout.
     // Enemy-core menu/settings payloads add an acceleration ceiling.
@@ -52,7 +52,7 @@ public final class ModNetworking {
     // Mass-change notifications are an additional server-to-client gameplay payload.
     // Authoring tool cycling adds a server-authoritative switch payload.
     // Server library offers and bounded file transfers require matching clients.
-    public static final String PROTOCOL = "16";
+    public static final String PROTOCOL = "21";
 
     private ModNetworking() {
     }
@@ -105,6 +105,9 @@ public final class ModNetworking {
         registrar.playToServer(WeaponC2SPacket.TYPE, WeaponC2SPacket.STREAM_CODEC, WeaponC2SPacket::handle);
         registrar.playToServer(WeaponDisplayNameC2SPacket.TYPE, WeaponDisplayNameC2SPacket.STREAM_CODEC, WeaponDisplayNameC2SPacket::handle);
         registrar.playToServer(WeaponLaunchIntervalC2SPacket.TYPE, WeaponLaunchIntervalC2SPacket.STREAM_CODEC, WeaponLaunchIntervalC2SPacket::handle);
+        registrar.playToServer(com.kodu16.vsie.content.controlseat.automatic.AutomaticSeatSettingsPacket.TYPE,
+                com.kodu16.vsie.content.controlseat.automatic.AutomaticSeatSettingsPacket.CODEC,
+                com.kodu16.vsie.content.controlseat.automatic.AutomaticSeatSettingsPacket::handle);
         registrar.playToServer(IFFC2SPacket.TYPE, IFFC2SPacket.STREAM_CODEC, IFFC2SPacket::handle);
         registrar.playToServer(ScreenC2SPacket.TYPE, ScreenC2SPacket.STREAM_CODEC, ScreenC2SPacket::handle);
         registrar.playToServer(ScreentypeC2SPacket.TYPE, ScreentypeC2SPacket.STREAM_CODEC, ScreentypeC2SPacket::handle);
@@ -145,6 +148,10 @@ public final class ModNetworking {
         // Projectile FX poses bypass vanilla entity/chunk tracking distance.
         registrar.playToClient(com.kodu16.vsie.network.fx.ProjectileVisualS2CPacket.TYPE,
                 com.kodu16.vsie.network.fx.ProjectileVisualS2CPacket.CODEC, com.kodu16.vsie.network.fx.ProjectileVisualS2CPacket::handle);
+        registrar.playToClient(com.kodu16.vsie.network.fx.EnemyCannonVisualS2CPacket.TYPE,
+                com.kodu16.vsie.network.fx.EnemyCannonVisualS2CPacket.CODEC, com.kodu16.vsie.network.fx.EnemyCannonVisualS2CPacket::handle);
+        registrar.playToClient(com.kodu16.vsie.network.fx.EnemyDestructionS2CPacket.TYPE,
+                com.kodu16.vsie.network.fx.EnemyDestructionS2CPacket.CODEC, com.kodu16.vsie.network.fx.EnemyDestructionS2CPacket::handle);
         registrar.playToClient(com.kodu16.vsie.network.fx.ProjectileSpawnS2CPacket.TYPE,
                 com.kodu16.vsie.network.fx.ProjectileSpawnS2CPacket.CODEC, com.kodu16.vsie.network.fx.ProjectileSpawnS2CPacket::handle);
         registrar.playToClient(FxPositionS2CPacket.TYPE, FxPositionS2CPacket.STREAM_CODEC, FxPositionS2CPacket::handle);
@@ -152,12 +159,18 @@ public final class ModNetworking {
         registrar.playToClient(VectorThrusterS2CPacket.TYPE, VectorThrusterS2CPacket.STREAM_CODEC, VectorThrusterS2CPacket::handle);
         registrar.playToClient(SyncThrusterFuelsPacket.TYPE, SyncThrusterFuelsPacket.STREAM_CODEC, SyncThrusterFuelsPacket::handle);
         registrar.playToClient(AmmoBoxRefillMarkerS2CPacket.TYPE, AmmoBoxRefillMarkerS2CPacket.STREAM_CODEC, AmmoBoxRefillMarkerS2CPacket::handle);
+        // Actual custom discharges use one dimension-scoped positional audio packet.
+        registrar.playToClient(com.kodu16.vsie.network.sound.CustomDeviceSoundS2CPacket.TYPE,
+                com.kodu16.vsie.network.sound.CustomDeviceSoundS2CPacket.CODEC,
+                com.kodu16.vsie.network.sound.CustomDeviceSoundS2CPacket::handle);
         registrar.playToClient(RailCannonFireSoundS2CPacket.TYPE, RailCannonFireSoundS2CPacket.STREAM_CODEC, RailCannonFireSoundS2CPacket::handle);
     }
 
     public static void sendToServer(CustomPacketPayload payload) {
         // Neighbor previews use copied block entities and cannot publish their GUI-space gameplay points.
         if (com.kodu16.vsie.content.worldobj.WorldObjPreviewScope.active()) return;
+        // Replay rendering can sample muzzle and exhaust points without publishing them to a synthetic connection.
+        if (com.kodu16.vsie.integration.replay.ReplayAssets.active()) return;
         PacketDistributor.sendToServer(payload);
     }
 

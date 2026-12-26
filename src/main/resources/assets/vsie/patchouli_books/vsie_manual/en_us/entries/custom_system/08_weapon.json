@@ -1,5 +1,5 @@
 {
-  "name": "08 · Configure a Fixed Weapon",
+  "name": "08 · Configuring a Fixed Weapon",
   "icon": "minecraft:dispenser",
   "category": "vsie:custom_system",
   "sortnum": 8,
@@ -7,22 +7,12 @@
     {
       "type": "patchouli:text",
       "title": "How It Differs",
-      "text": "Fixed weapons follow their mounting direction rather than providing independent turret yaw/pitch. Models and firepoints attach under root. Set the display name and HUD short name, then choose energy or non-energy mode. The corresponding firing parameters match the previous section."
+      "text": "A fixed weapon has no independent yaw or pitch mechanism; it fires along its mounting direction. It therefore has no turret or cannon groups — the model and firepoints under root are the whole weapon.$(br2)It still needs a display name and a HUD short name, then an energy or projectile mode with the same parameters as a turret.$(br2)Do not add turret or cannon groups just to make a fixed weapon look like a turret."
     },
     {
       "type": "patchouli:text",
-      "title": "How It Differs",
-      "text": "Do not add turret/cannon groups merely to make a fixed weapon."
-    },
-    {
-      "type": "patchouli:text",
-      "title": "Muzzles and Linking",
-      "text": "Add firepoint1, firepoint2, and further points as needed, position each muzzle, and set the interval. Check their directions before configuring projectile appearance and muzzle effects. After placement, follow the Control Seat chapter to connect the device."
-    },
-    {
-      "type": "patchouli:text",
-      "title": "Muzzles and Linking",
-      "text": "Custom appearance neither links it automatically nor replaces its energy/ammunition requirements."
+      "title": "Muzzles and Hookup",
+      "text": "Add firepoint1, firepoint2, and so on as needed, place each at a muzzle, and set the interval; with none it fires from the model origin.$(br2)After placing, connect it to the ship following the Control Seat chapter, and provide the matching energy or ammunition.$(br2)A custom appearance neither wires it up for you nor changes its energy or ammo requirements."
     }
   ]
 }

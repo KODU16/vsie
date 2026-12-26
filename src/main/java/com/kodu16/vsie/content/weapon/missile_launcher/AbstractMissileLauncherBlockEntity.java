@@ -63,6 +63,14 @@ public abstract class AbstractMissileLauncherBlockEntity extends AbstractWeaponB
 
     @Override
     public void tick() {
+        // Autonomous launchers re-arm on their ordinary cooldown without a player click edge.
+        var automatic=automaticOwner();
+        if (automatic != null) {
+            boolean request=automatic.canFireWeapon(this);
+            tickFireCooldown(request);
+            if (request && isFireCooldownReady()) { consumeFireCooldown();fire(); }
+            return;
+        }
         // Function: missile launchers use click-triggered fire while still respecting cooldown.
         tickFireCooldown(canFireForChannel(getData().receivingchannel));
         if (!pendingLaunch) {
@@ -96,7 +104,7 @@ public abstract class AbstractMissileLauncherBlockEntity extends AbstractWeaponB
         if (getData().targetship == null || level == null || level.isClientSide()) {
             return;
         }
-        if (!hasMissileAmmo()) {
+        if (automaticOwner() == null && !hasMissileAmmo()) {
             return;
         }
 
@@ -114,7 +122,7 @@ public abstract class AbstractMissileLauncherBlockEntity extends AbstractWeaponB
         missile.setInitialDirection(getMissileLaunchDirection(level));
 
         // Launch into the independent data table while retaining the existing ammo-success contract.
-        if (!(com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(missile) && consumeMissileAmmo())) {
+        if (!(com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.spawn(missile) && (automaticOwner() != null || consumeMissileAmmo()))) {
             missile.discard();
         }
     }
@@ -154,6 +162,8 @@ public abstract class AbstractMissileLauncherBlockEntity extends AbstractWeaponB
     }
 
     private boolean canFireForChannel(int encode) {
+        // Queued click launches still require power from the linked seat.
+        if (!hasControlSeatPower()) return false;
         boolean channel1 = (encode & 1) != 0 && getData().channel1;
         boolean channel2 = (encode & 2) != 0 && getData().channel2;
         boolean channel3 = (encode & 4) != 0 && getData().channel3;

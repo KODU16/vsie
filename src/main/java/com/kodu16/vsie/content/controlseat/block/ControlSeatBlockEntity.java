@@ -267,6 +267,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
     public void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
 
+        // Client consumers need the same seat-owned power decision for HUD and firing state.
+        if (clientPacket) tag.putBoolean("LinkedPeripheralPowerAvailable", linkedBatteryPowerAvailableThisTick);
         tag.put("WarpChipInventory", warpChipInventory.serializeNBT(registries));
 
         tag.putInt("WarpTargetX", controlseatData.warpTargetPos.getX());
@@ -314,6 +316,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
     @Override
     public void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
+        if (clientPacket && tag.contains("LinkedPeripheralPowerAvailable"))
+            linkedBatteryPowerAvailableThisTick = tag.getBoolean("LinkedPeripheralPowerAvailable");
         if (tag.contains("WarpChipInventory")) {
 
             warpChipInventory.deserializeNBT(registries, tag.getCompound("WarpChipInventory"));
@@ -386,8 +390,11 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
     public void tick() {
         if (level.isClientSide)
             return;
+        boolean previousPeripheralPower = linkedBatteryPowerAvailableThisTick;
         reconcileWarpFrameAfterDimensionChange();
         if (!validateSingleControlSeatForSubLevel()) {
+            linkedBatteryPowerAvailableThisTick = false;
+            if (previousPeripheralPower) sendData();
             return;
         }
         // Empty seats retain their host just like occupied seats and autonomous cores.
@@ -439,6 +446,8 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                 this.totalenergyavalible = 0;
                 updateEnergy();
                 if(this.capacitorenergy < 0) {
+                    // Consumers must see a failed upkeep payment as an unpowered seat this same tick.
+                    this.linkedBatteryPowerAvailableThisTick = false;
                     this.capacitorenergy = 0;
                     disableLinkedPeripheralsForNoPower();
                 }
@@ -501,32 +510,13 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                 }
                 Vec3 centerMovement=ShieldInterception.centerMovement(sublevel,center);
                 Vec3 finalCenter = center;
-                int shieldCostPerGenerator = ShieldBalance.projectileCostPerGenerator(
-                        controlseatData.shieldmin, controlseatData.shieldmax);
-                final boolean[] overloadTriggered = {false};
-                // Share energy/FX handling between vanilla projectiles and the independent flight table.
-                java.util.function.Predicate<ShieldInterception.Hit> consumeHit = shieldHit -> {
-                    if (overloadTriggered[0]) return false;
-                    Vec3 hitDir = shieldHit.normal();
-                    Vec3 hitPoint = shieldHit.point();
-                    playShieldHitFx(hitPoint, hitDir);
-
-                    level.playSound(null, hitPoint.x, hitPoint.y, hitPoint.z,
-                            SoundEvents.RESPAWN_ANCHOR_DEPLETE.value(), SoundSource.BLOCKS,
-                            1.0f, 1.2f + level.random.nextFloat() * 0.4f);
-
-                    // Each generator pays in full; a large combined reserve cannot hide an exhausted generator.
-                    if (!consumeShieldProjectileEnergy(shieldCostPerGenerator)) {
-                        overloadTriggered[0] = true;
-                        overloadShieldAfterIntercept();
-                    }
-                    return true;
-                };
+                // The block tick and pre-collision forecast use the same live energy/overload/FX transaction.
+                java.util.function.Predicate<ShieldInterception.Hit> consumeHit = this::consumePredictedShieldHit;
                 com.kodu16.vsie.content.shield.ShieldProjectileIndex.intercept((ServerLevel)level,
                         finalCenter,centerMovement,controlseatData.shieldradius,consumeHit);
                 com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.intercept((ServerLevel)level,
                         finalCenter,centerMovement,controlseatData.shieldradius,consumeHit);
-                if (!overloadTriggered[0]) {
+                if (controlseatData.shieldcooldowntime <= 0) {
                     RegenerateShieldEnergy((int) controlseatData.shieldregeneratepertick);
                 }
             }
@@ -534,9 +524,40 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         else {
             shieldOpenFxPlayed = false;
         }
+        // Publish power-state edges for linked consumer HUD and client animation decisions.
+        if (previousPeripheralPower != linkedBatteryPowerAvailableThisTick) sendData();
 
     }
 
+
+    @Override public void onLoad() {
+        super.onLoad();
+        // Register once at load so even a projectile ticking before this seat can be intercepted.
+        com.kodu16.vsie.content.shield.ShieldPreflight.register(this, this::shieldPredictionTarget);
+    }
+
+    private com.kodu16.vsie.content.shield.ShieldPreflight.Target shieldPredictionTarget() {
+        if (!(level instanceof ServerLevel) || !linkedBatteryPowerAvailableThisTick || !controlseatData.isshieldon
+                || controlseatData.shieldcooldowntime > 0 || linkedShields.isEmpty() || controlseatData.shieldradius <= 0)
+            return null;
+        SubLevel ship = ServerShipUtils.getSubLevelAtBlockPos(level, getBlockPos());
+        Vec3 center = ship == null ? null : ServerShipUtils.getStructureCenterWorld(ship);
+        return center == null ? null : new com.kodu16.vsie.content.shield.ShieldPreflight.Target(
+                center, ShieldInterception.centerMovement(ship, center), controlseatData.shieldradius, this::consumePredictedShieldHit);
+    }
+
+    private boolean consumePredictedShieldHit(ShieldInterception.Hit hit) {
+        // Recheck for every projectile; an earlier hit can overload this shield within the same tick.
+        if (!linkedBatteryPowerAvailableThisTick || !controlseatData.isshieldon
+                || controlseatData.shieldcooldowntime > 0 || linkedShields.isEmpty()) return false;
+        playShieldHitFx(hit.point(), hit.normal());
+        level.playSound(null, hit.point().x, hit.point().y, hit.point().z,
+                SoundEvents.RESPAWN_ANCHOR_DEPLETE.value(), SoundSource.BLOCKS,
+                1.0f, 1.2f + level.random.nextFloat() * 0.4f);
+        int cost = ShieldBalance.projectileCostPerGenerator(controlseatData.shieldmin, controlseatData.shieldmax);
+        if (!consumeShieldProjectileEnergy(cost)) overloadShieldAfterIntercept();
+        return true;
+    }
 
     public void updateEnergy() {
         List<Vec3> toRemove = new ArrayList<>();
@@ -809,8 +830,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
     private SubLevel resolveLockedEnemySubLevel() {
         // Function: resolve once per tick so every linked weapon receives the same locked target.
         SubLevel lockedEnemySubLevel = ScanNearByShips.scanEnemySubLevelByIndex(
-                null,
-                this.getBlockPos(),
+                controlseatData.shipsData,
                 level,
                 controlseatData.enemy,
                 controlseatData.ally,
@@ -1147,16 +1167,16 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         }
         Quaternionf rotation = shieldOpenRotation(sublevel);
         float scale = Math.max(0.01F, (float) controlseatData.shieldradius / SHIELD_OPEN_DEFAULT_RADIUS);
-        Vector3d velocity = getSublevelLinearVelocity(sublevel);
+        // Client renders from the actual sublevel pose, including angular motion.
         // Scale shield_open from its default radius 8 to the current shield radius.
         ModNetworking.sendToAll(new FxPositionS2CPacket(
                 SHIELD_OPEN_FX,
                 center.x, center.y, center.z,
-                velocity.x, velocity.y, velocity.z,
+                0, 0, 0,
                 rotation,
                 new Vector3f(scale, scale, scale),
                 true
-        ));
+        ).follow(sublevel));
         return true;
     }
 
@@ -1190,17 +1210,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         return rotation;
     }
 
-    private Vector3d getSublevelLinearVelocity(SubLevel sublevel) {
-        if (!(sublevel instanceof ServerSubLevel serverSubLevel)) {
-            return new Vector3d();
-        }
-        RigidBodyHandle handle = RigidBodyHandle.of(serverSubLevel);
-        if (handle == null || !handle.isValid()) {
-            return new Vector3d();
-        }
-        // Capture the current ship velocity so shield_open keeps moving with the sublevel while it plays.
-        return handle.getLinearVelocity(new Vector3d());
-    }
 
     private void playShieldHitFx(Vec3 hitPoint, Vec3 normal) {
         if (!(level instanceof ServerLevel) || normal.lengthSqr() <= 1.0E-6D) {
@@ -1259,7 +1268,10 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
         );
     }
 
-    public void updateTurret() {
+    public void updateTurret() { updateTurret(false); }
+
+    /** A powerless seat still supplies targets to zero-cost turrets. */
+    private void updateTurret(boolean freeOnly) {
 
         int activeSeatChannelEncode = 0;
         if (controlseatData.getChannel1()) activeSeatChannelEncode |= 1;
@@ -1280,9 +1292,15 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
             BlockPos blockPos = BlockPos.containing(pos);
             BlockEntity be = level.getBlockEntity(blockPos);
             if (be instanceof AbstractTurretBlockEntity turret) {
+                // A copied or stale forward list does not confer control over an independently owned turret.
+                if (!turret.isControlledBySeat(getBlockPos())) return;
                 confirmLinkedPeripheralPresent(pos, 3);
+                int cost = Math.max(0, turret.getControlSeatEnergyCostPerTick());
+                if (freeOnly && cost > 0) return;
+                if (!freeOnly) this.energyspendpertick += cost;
+                // Supply ship/manual targets only; entity and CIWS interception modes remain autonomous.
+                if (!turret.hasControlSeatPower() || !turret.acceptsControlSeatTargeting()) return;
                 if (be instanceof CustomTurretBlockEntity customTurret && customTurret.usesHeavyControlSemantics()) {
-                    this.energyspendpertick += customTurret.getControlSeatEnergyCostPerTick();
                     boolean hasSeatedPlayer = controlseatData.getPlayer() != null;
                     SubLevel automaticTarget = controlseatData.lockedEnemySubLevel;
                     if (automaticTarget == null && !enemySubLevels.isEmpty()) {
@@ -1296,7 +1314,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                             ? new Vec3(controlseatData.manualAimTargetX, controlseatData.manualAimTargetY,
                             controlseatData.manualAimTargetZ)
                             : null;
-                    // Function: energy-heavy custom turrets never receive a manual target; projectile-heavy turrets may.
+                    // Both beam and projectile mounts follow the selected heavy control mode.
                     customTurret.updateHeavyControl(
                             automaticMode ? automaticTarget : null,
                             manualTarget,
@@ -1313,7 +1331,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                         ));
                     }
                 } else if (be instanceof AbstractHeavyTurretBlockEntity heavyturret) {
-                    this.energyspendpertick += heavyturret.getControlSeatEnergyCostPerTick();
 
 
                     boolean hasSeatedPlayer = controlseatData.getPlayer() != null;
@@ -1361,7 +1378,6 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                 } else {
                     // Function: normal turrets require live enemy SubLevels for ship-target acquisition.
                     turret.updateenemy(new ArrayList<>(enemySubLevels));
-                    this.energyspendpertick += turret.getControlSeatEnergyCostPerTick();
                 }
             } else {
 
@@ -1468,12 +1484,13 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
             }
         }, 1);
 
-        // Function: clear all turret targets and channels so autonomous turrets do not continue to act while unpowered.
+        // Clear only this seat's power-dependent control targets; autonomous targets reset in the turret tick.
         this.forEachLinkedPeripheral(pos -> {
             BlockEntity be = level.getBlockEntity(BlockPos.containing(pos));
             if (be instanceof AbstractTurretBlockEntity turret) {
                 confirmLinkedPeripheralPresent(pos, 3);
-                turret.clearControlSeatTargeting();
+                // Only this seat's reciprocal consumers may be reset; standalone/other-seat turrets keep their targets.
+                if (!turret.clearControlSeatTargetingFromSeat(getBlockPos())) return;
                 if (turret instanceof AbstractHeavyTurretBlockEntity heavyturret) {
                     heavyturret.armedChannelFromCtrl(0);
                     heavyturret.channelFromCtrl(0);
@@ -1481,6 +1498,7 @@ public class ControlSeatBlockEntity extends AbstractControlSeatBlockEntity
                 }
             }
         }, 3);
+        updateTurret(true);
     }
 
     public void updateScreen(){

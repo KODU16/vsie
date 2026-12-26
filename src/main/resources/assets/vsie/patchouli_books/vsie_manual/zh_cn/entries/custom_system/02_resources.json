@@ -1,23 +1,23 @@
 {
-  "name": "02 · 资源准备与选区导出",
+  "name": "02 · 资源准备与导出",
   "icon": "minecraft:stone",
   "category": "vsie:custom_system",
   "sortnum": 2,
   "pages": [
     {
       "type": "patchouli:text",
-      "title": "存储位置",
-      "text": "默认，游戏目录下 AeroIE_custom 是工作目录。turret、weapon、thruster、decoration 分别存放炮塔、武器、推进器和装饰；components是构成它们的组件的存放位置。"
+      "title": "文件放在哪",
+      "text": "游戏目录（与 mods 同级）下的 AeroIE_custom 是工作根目录，不要放进存档文件夹。$(br2)turret、weapon、thruster、decoration 是四种设备类型目录，components 放共享零件。OBJ 部件在每个类型目录下「一个模型一个文件夹」；GeckoLib 资源统一放在该类型的 geckolib 下。$(br2)定义文件只记录资源引用，不会把依赖一起打包——分享请看第 15 章。"
     },
     {
       "type": "patchouli:text",
       "title": "OBJ 模型包",
-      "text": "自定义部件的核心是OBJ骨骼，OBJ是游戏内方块组成的结构导出为3D模型的文件，一个完整的OBJ包含同名的 OBJ、MTL、PNG 三文件，分别为信息、骨骼和贴图。例如 turret/demo/demo.obj、demo.mtl、demo.png。三者缺一不可"
+      "text": "一个可用的 OBJ 包是同名三件套：demo.obj（几何）、demo.mtl（材质）、demo.png（贴图），放在同名文件夹里，例如 turret/demo/demo.obj。$(br2)三者缺一不可，MTL 里的贴图引用也要保持原样；只复制 OBJ 会得到无贴图甚至完全不可见的模型。"
     },
     {
       "type": "patchouli:text",
-      "title": "利用OBJ导出工具从世界导出 OBJ",
-      "text": "工具轮盘长按alt，选择“区域 OBJ 导出工具”。在同一维度依次右键两个角点，确定选区后再次右键打开导出界面导出OBJ。Shift+右键清除选区。注意，此工具不支持直接导出Sable子维度上的结构。"
+      "title": "从世界导出 OBJ",
+      "text": "轮盘切到「区域 OBJ 导出工具」。在同一维度依次右键两个角点确定选区，再右键一次打开导出界面，选好目录并导出。Shift+右键清除选区。$(br2)该工具不能直接导出 Sable 子维度上的结构：请在普通世界准备好静态结构再导出，然后在编辑器里选中这个模型包。$(br2)导出的是方块几何本身，朝向会从世界坐标的 +Z 转换为部件的 −Z 基准。"
     }
   ]
 }

@@ -7,21 +7,22 @@
     {
       "type": "patchouli:text",
       "title": "准备与导入",
-      "text": "将 .geo.json 和匹配的 PNG 放进相应类型的 geckolib 目录，例如 AeroIE_custom/turret/geckolib。编辑器打开“导入 GeckoLib”，选类型、模型、贴图和 ID，确认导入。"
+      "text": "把 .geo.json 和尺寸匹配的 PNG 放进对应类型的 geckolib 目录，例如 AeroIE_custom/turret/geckolib。编辑器里点「导入 GeckoLib」，依次选类型、模型、贴图和 ID，确认导入。$(br2).bbmodel 是工程文件，不是 .geo.json。从 Blockbench 导出前先核对骨骼名称与父子关系。"
     },
     {
       "type": "patchouli:text",
-      "title": "准备与导入",
-      "text": "从 Blockbench 导出前请检查骨骼名称与父子关系（见下）。务必注意，普通 .bbmodel 工程文件不能直接当作 .geo.json 使用。"
+      "title": "资源限制",
+      "text": "模型 .geo.json 不超过 2 MiB；PNG 不超过 16 MiB，像素尺寸必须等于模型里的 texture_width / texture_height（两者都不超过 8192）。$(br2)路径只允许小写字母、数字以及 _ . / -，且必须位于该类型的 geckolib 目录内。"
     },
     {
       "type": "patchouli:text",
       "title": "原生骨骼要求",
-      "text": "炮塔的骨骼组命名和父子关系需要严格遵循 root组（不转的基座） → turret组（水平转的） → cannon组（竖直转的），和开火点骨骼组firepoint1...2...3..。开火点骨骼组都要放在 cannon 下并连续编号。武器仅需要 root，也需要开火点骨骼组，武器/炮塔没有有效开火点骨骼组时从原点发射。除骨骼组外，骨骼本身命名没要求，装饰则不对骨骼组做出任何要求"
+      "text": "炮塔：root → turret → cannon，开火点 firepoint1… 挂在 cannon 下并连续编号。$(br2)武器：只要 root，开火点可选；没有开火点时从原点发射。$(br2)推进器：root 下至少一个 flamepoint1，trailpoint1 可选。$(br2)装饰：只检查骨骼名、父子关系与循环。$(br2)导入失败时会直接提示该类型的要求，照着改再导入。"
     },
     {
       "type": "patchouli:text",
-      "text": "Blockbench 往返：安装 GeckoLib 插件，编辑 bbmodel 后分别导出同名的 .geo.json、.png 和 .animation.json（也支持 .animations.json），放在同一目录。导入炮塔或武器时会关联同名动画，可选择开火片段，并将特效绑定到自动识别的全部开火点；之后可逐点调整。$(br2)装饰无需功能骨骼组，保留原始骨骼名称与层级。重型炮塔可在部件属性中修改 HUD 显示名称。"
+      "title": "导入之后",
+      "text": "原生资源保留建模软件里的几何与骨骼，用 GeckoLib 渲染。导入之后在「设备属性」里配玩法参数；要改几何和层级则必须回建模软件改完重新导入。"
     }
   ]
 }

@@ -17,9 +17,12 @@ final class EnemyTargetArchiveReader {
     private static final Pattern REGION = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.slvlr");
     private EnemyTargetArchiveReader() { }
 
-    static List<EnemyTargetIndex.Entry> scan(Path folder) throws IOException {
+    record Result(List<EnemyTargetIndex.Entry> entries, boolean complete) { }
+
+    static Result scan(Path folder) throws IOException {
         var result = new ArrayList<EnemyTargetIndex.Entry>();
-        if (!Files.isDirectory(folder)) return result;
+        boolean complete = true;
+        if (!Files.isDirectory(folder)) return new Result(result, false);
         try (var paths = Files.newDirectoryStream(folder, "*.slvlr")) {
             for (Path region : paths) {
                 var match = REGION.matcher(region.getFileName().toString());
@@ -38,7 +41,7 @@ final class EnemyTargetArchiveReader {
                             var pointer = SavedSubLevelPointer.unpack(packed);
                             String storage = stem + "." + pointer.storageIndex();
                             Path dataPath = folder.resolve(storage + ".slvls");
-                            if (!Files.isRegularFile(dataPath)) continue;
+                            if (!Files.isRegularFile(dataPath)) { complete = false; continue; }
                             try (var dataFile = FileChannel.open(dataPath, StandardOpenOption.READ)) {
                                 int slot = Short.toUnsignedInt(pointer.subLevelIndex());
                                 if (slot >= 1024) continue;
@@ -53,12 +56,15 @@ final class EnemyTargetArchiveReader {
                         }
                     }
                 } catch (IOException | RuntimeException exception) {
+                    complete = false;
                     // One damaged or concurrently rewritten region must not hide all other saved targets.
-                    com.mojang.logging.LogUtils.getLogger().warn("Unable to index Sable target region {}", region, exception);
+                    // Archive inventory error handling is usable without initializing Minecraft's logging helpers.
+                    System.getLogger(EnemyTargetArchiveReader.class.getName()).log(
+                            System.Logger.Level.WARNING, "Unable to index Sable target region " + region, exception);
                 }
             }
         }
-        return result;
+        return new Result(result, complete);
     }
 
     private static CompoundTag record(FileChannel file, int span, int sectorSize, Path external, int index) throws IOException {

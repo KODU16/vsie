@@ -1,0 +1,32 @@
+#version 150
+
+uniform sampler2D SamplerSceneColor;
+uniform vec4 ColorModulator;
+uniform vec4 U_ViewPort;
+in vec2 texCoord0;
+in vec4 vertexColor;
+out vec4 fragColor;
+
+void main() {
+    // Electromagnetic weapon - violet needle: a narrow white filament inside colored condensation.
+    float across = texCoord0.y * 2.0 - 1.0;
+    float envelope = 1.0 - smoothstep(0.58,1.0,abs(across));
+    float core = exp(-across * across * 58.0);
+    float haze = exp(-across * across * 7.0);
+    float chevron = 0.88 + 0.12 * sin(texCoord0.x * 145.0 + abs(across) * 11.0);
+    float smoke = core * chevron + haze * 0.19;
+    float ripple = sin(texCoord0.x * 73.0 + across * 9.0);
+    float alpha = vertexColor.a * ColorModulator.a * clamp(smoke,0.0,1.0) * envelope;
+    if (alpha < 0.001) discard;
+    vec3 scene = vec3(1.0);
+    ivec2 sceneSize = textureSize(SamplerSceneColor,0);
+    if (sceneSize.x > 0 && sceneSize.y > 0) {
+        vec2 viewport = max(U_ViewPort.zw,vec2(1.0));
+        vec2 uv = (gl_FragCoord.xy-U_ViewPort.xy)/viewport;
+        vec2 offset = vec2(ripple,cos(texCoord0.x*61.0-across*7.0));
+        offset *= 0.55 * envelope * vertexColor.a / viewport;
+        scene = texture(SamplerSceneColor,clamp(uv+offset,vec2(0.001),vec2(0.999))).rgb;
+    }
+    vec3 vapor = mix(vec3(0.83, 0.72, 1.0),vec3(1.0),core*0.82);
+    fragColor = vec4(mix(scene,vapor,0.76+0.24*core),alpha);
+}

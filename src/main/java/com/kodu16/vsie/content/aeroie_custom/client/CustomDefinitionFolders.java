@@ -13,6 +13,7 @@ final class CustomDefinitionFolders {
     record Summary(String fileName, String name, String type) { }
     private record Folder(Set<String> usableNames, List<String> types, List<Summary> summaries) { }
     private final Map<String, Folder> folders = new LinkedHashMap<>();
+    private final Map<String, List<CustomDeviceStorage.DefinitionFile>> packageFolders = new LinkedHashMap<>();
     private String loadedPath;
     private List<CustomDeviceStorage.DefinitionFile> loadedFiles = List.of();
     static CustomDefinitionFolders scan() {
@@ -30,6 +31,27 @@ final class CustomDefinitionFolders {
         }
         return result;
     }
+
+    /** The placer may browse read-only packages alongside the editable definitions. */
+    static CustomDefinitionFolders scanForPlacement() {
+        var result = scan();
+        for (var definition : CustomDeviceStorage.loadLibraryDefinitions()) {
+            if (!usable(definition)) continue;
+            String label = definition.libraryName == null || definition.libraryName.isBlank()
+                    ? definition.libraryNamespace : definition.libraryName;
+            String path = definition.libraryNamespace + ":" + label;
+            var files = result.packageFolders.computeIfAbsent(path, ignored -> new ArrayList<>());
+            files.add(new CustomDeviceStorage.DefinitionFile(Integer.toString(files.size()), definition));
+        }
+        result.packageFolders.forEach((path, files) -> {
+            var summaries = files.stream().map(file -> new Summary(file.fileName(), file.definition().name,
+                    file.definition().deviceType)).toList();
+            var names = new LinkedHashSet<String>();
+            summaries.forEach(summary -> names.add(summary.fileName()));
+            result.folders.put(path, new Folder(names, summaries.stream().map(Summary::type).distinct().toList(), summaries));
+        });
+        return result;
+    }
     List<String> paths(boolean showOther) {
         return folders.entrySet().stream().filter(e -> showOther || !e.getValue().usableNames.isEmpty()).map(Map.Entry::getKey).toList();
     }
@@ -39,6 +61,7 @@ final class CustomDefinitionFolders {
                 ? showOther : e.getValue().types.stream().anyMatch(enabled)).map(Map.Entry::getKey).toList();
     }
     List<CustomDeviceStorage.DefinitionFile> files(String path) {
+        if (packageFolders.containsKey(path)) return packageFolders.get(path);
         Folder folder = folders.get(path);
         if (folder == null || folder.usableNames.isEmpty()) return List.of();
         // Keep one selected folder in memory; repeated filters do not reparse its definitions.

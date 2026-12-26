@@ -106,12 +106,43 @@ public final class CustomDeviceMeshRenderer {
                                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
                                        float turretPitchRadians, float turretYawRadians,
                                        boolean applyRuntimePose, Matrix4f blockOrigin) {
+        var batch = new SmallBatch();
         Set<String> rendered = new HashSet<>();
         for (CustomDeviceDefinition.Bone bone : definition.bones) {
             if (bone.parent.isEmpty()) {
-                renderBone(definition, turret, thruster, weapon, bone, poseStack, bufferSource, packedLight, rendered,
+                renderBone(definition, turret, thruster, weapon, bone, poseStack, bufferSource, packedLight, batch, rendered,
                         turretPitchRadians, turretYawRadians, applyRuntimePose, blockOrigin);
             }
+        }
+        batch.flush(bufferSource,packedLight);
+    }
+
+    // Keep animated transforms but request one consumer per texture after immediate VBO draws.
+    private static final class SmallBatch {
+        private record Part(CustomObjMesh mesh, String material, PoseStack pose) {}
+        private final Map<ResourceLocation,java.util.List<Part>> groups = new java.util.LinkedHashMap<>();
+        void submit(CustomObjMesh mesh, String material, ResourceLocation texture, PoseStack pose,
+                    MultiBufferSource buffers, int light) {
+            int count = mesh.vertexCount(material);
+            if (count == 0) return;
+            if (count >= CustomObjGpu.MIN_VERTICES || com.kodu16.vsie.integration.replay.ReplayAssets.active()) {
+                if (material == null) mesh.render(pose,buffers,texture,light);
+                else mesh.renderMaterial(pose,buffers,texture,material,light);
+                return;
+            }
+            PoseStack saved = new PoseStack();
+            saved.mulPose(pose.last().pose());
+            saved.last().normal().set(pose.last().normal());
+            groups.computeIfAbsent(texture,key->new java.util.ArrayList<>()).add(new Part(mesh,material,saved));
+        }
+        void flush(MultiBufferSource buffers,int light) {
+            groups.forEach((texture,parts)->{
+                var consumer = buffers.getBuffer(WorldObjRenderTypes.world(texture));
+                for (var part : parts) {
+                    if (part.material == null) part.mesh.render(part.pose,consumer,light);
+                    else part.mesh.renderMaterial(part.pose,consumer,part.material,light);
+                }
+            });
         }
     }
 
@@ -119,7 +150,7 @@ public final class CustomDeviceMeshRenderer {
                                    CustomThrusterBlockEntity thruster, CustomWeaponBlockEntity weapon,
                                    CustomDeviceDefinition.Bone bone,
                                    PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
-                                   Set<String> rendered, float turretPitchRadians, float turretYawRadians,
+                                   SmallBatch batch, Set<String> rendered, float turretPitchRadians, float turretYawRadians,
                                    boolean applyRuntimePose, Matrix4f blockOrigin) {
         if (!rendered.add(bone.id)) {
             return;
@@ -186,8 +217,7 @@ public final class CustomDeviceMeshRenderer {
                 poseStack.mulPose(Axis.YP.rotation(CustomTurretRuntimePose.yawRadians("turret", turretYawRadians)));
                 poseStack.mulPose(Axis.XP.rotation(CustomTurretRuntimePose.pitchRadians("cannon", turretPitchRadians)));
             }
-            // Fixed weapons use the block's -Z facing, unlike authored OBJ attachment points.
-            if (weapon != null) poseStack.mulPose(Axis.YP.rotationDegrees(180));
+            // The shared weapon mount already adapts authored +Z to the placed block facing.
             PoseStack originSample = new PoseStack();
             originSample.mulPose(CustomDevicePointTransform.toBlockLocal(blockOrigin, poseStack.last().pose()));
             if (turret != null) renderGeckoPoint(turret, "firepoint1", poseStack, originSample, bufferSource);
@@ -197,15 +227,15 @@ public final class CustomDeviceMeshRenderer {
 
         CustomObjMesh mesh = CustomDeviceAssetCache.meshForRender(definition.deviceType, bone.model);
         if (mesh != CustomObjMesh.EMPTY && bone.texture.isBlank()) {
-            renderMeshByMaterial(definition.deviceType, bone.model, mesh, poseStack, bufferSource, packedLight);
+            renderMeshByMaterial(definition.deviceType, bone.model, mesh, poseStack, bufferSource, packedLight,batch);
         } else if (mesh != CustomObjMesh.EMPTY) {
             // Function: an explicit bone texture overrides the OBJ/MTL materials and textures the whole mesh with it.
             ResourceLocation texture = CustomDeviceAssetCache.texture(definition.deviceType, bone.texture, FALLBACK_TEXTURE);
-            mesh.render(poseStack, bufferSource, texture, packedLight);
+            batch.submit(mesh,null,texture,poseStack,bufferSource,packedLight);
         }
         for (CustomDeviceDefinition.Bone child : definition.bones) {
             if (bone.id.equals(child.parent)) {
-                renderBone(definition, turret, thruster, weapon, child, poseStack, bufferSource, packedLight, rendered,
+                renderBone(definition, turret, thruster, weapon, child, poseStack, bufferSource, packedLight, batch, rendered,
                         turretPitchRadians, turretYawRadians, applyRuntimePose, blockOrigin);
             }
         }
@@ -213,18 +243,23 @@ public final class CustomDeviceMeshRenderer {
     }
 
     private static void renderMeshByMaterial(String deviceType, String modelPath, CustomObjMesh mesh,
-                                             PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+                                             PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, SmallBatch batch) {
         Map<String, String> materialTextures = CustomDeviceAssetCache.materialTextures(deviceType, modelPath);
         String fallbackTexturePath = materialTextures.values().stream()
                 .filter(path -> !path.isBlank())
                 .findFirst()
                 .orElse("");
+        // Merge equal-texture materials; per-vertex emissive flags remain intact inside the group.
+        Map<ResourceLocation,java.util.List<String>> groups = new java.util.LinkedHashMap<>();
         for (String material : mesh.materials()) {
             String texturePath = materialTextures.getOrDefault(material, fallbackTexturePath);
             ResourceLocation texture = CustomDeviceAssetCache.texture(deviceType, texturePath, FALLBACK_TEXTURE);
-            // Function: every OBJ material owns its MTL map_Kd texture so multi-material meshes keep all faces textured.
-            mesh.renderMaterial(poseStack, bufferSource, texture, material, packedLight);
+            groups.computeIfAbsent(texture,ignored -> new java.util.ArrayList<>()).add(material);
         }
+        groups.forEach((texture,materials) -> {
+            if (materials.size()==1) batch.submit(mesh,materials.getFirst(),texture,poseStack,bufferSource,packedLight);
+            else batch.submit(mesh.grouped(materials),null,texture,poseStack,bufferSource,packedLight);
+        });
     }
 
     private static void sampleFirepoint(CustomTurretBlockEntity turret, int index, PoseStack poseStack) {

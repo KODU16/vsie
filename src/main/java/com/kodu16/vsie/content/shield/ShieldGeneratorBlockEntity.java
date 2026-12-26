@@ -69,17 +69,31 @@ public class ShieldGeneratorBlockEntity extends SmartBlockEntity {
         }
     }
 
+    @Override public void onLoad() {
+        super.onLoad();
+        // Standalone generators also participate before native entity ticks and at the end-of-tick forecast.
+        ShieldPreflight.register(this, this::shieldPredictionTarget);
+    }
+
     public void tick(Level level, BlockPos pos, BlockState state, ShieldGeneratorBlockEntity be) {
-        // Prediction must run every tick: a two-tick gap can miss a complete shield crossing.
-        if (level.isClientSide) return;
+        // Keep ordinary block-tick interception as a fallback, using the same live target as preflight.
+        ShieldPreflight.Target target = shieldPredictionTarget();
+        if (target == null) return;
+        ShieldProjectileIndex.intercept((ServerLevel)level,target.center(),target.movement(),target.radius(),target.consume());
+        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.intercept(
+                (ServerLevel)level,target.center(),target.movement(),target.radius(),target.consume());
+    }
+
+    private ShieldPreflight.Target shieldPredictionTarget() {
+        if (!(level instanceof ServerLevel)) return null;
         // Linked generators participate in one seat-owned shield, never the legacy local 20-FE interception path.
-        if (!BlockPos.ZERO.equals(linkedcontrolseatpos)) return;
+        if (!BlockPos.ZERO.equals(linkedcontrolseatpos)) return null;
         // A seat at the origin also owns linked shields; never load its chunk just to check this fallback.
         if (level.isLoaded(linkedcontrolseatpos) && level.getBlockEntity(linkedcontrolseatpos) instanceof
-                com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity) return;
+                com.kodu16.vsie.content.controlseat.block.ControlSeatBlockEntity) return null;
 
-        var ship=com.kodu16.vsie.foundation.ServerShipUtils.getSubLevelAtBlockPos(level,pos);
-        Vec3 center=com.kodu16.vsie.foundation.ServerShipUtils.getBlockCenterWorld(ship,pos);
+        var ship=com.kodu16.vsie.foundation.ServerShipUtils.getSubLevelAtBlockPos(level,getBlockPos());
+        Vec3 center=com.kodu16.vsie.foundation.ServerShipUtils.getBlockCenterWorld(ship,getBlockPos());
         Vec3 movement=ShieldInterception.centerMovement(ship,center);
         java.util.function.Predicate<ShieldInterception.Hit> consume=hit -> {
             if (getEnergy().getEnergyStored() <= 20000) return false;
@@ -88,8 +102,7 @@ public class ShieldGeneratorBlockEntity extends SmartBlockEntity {
                     SoundSource.BLOCKS,1,1.2F+level.random.nextFloat()*.4F);
             getEnergyStorage().extractEnergy(20,false); return true;
         };
-        ShieldProjectileIndex.intercept((ServerLevel)level,center,movement,RADIUS,consume);
-        com.kodu16.vsie.foundation.projectile.ProjectileFlightManager.intercept((ServerLevel)level,center,movement,RADIUS,consume);
+        return new ShieldPreflight.Target(center,movement,RADIUS,consume);
     }
 
     private static void playShieldHitFx(ServerLevel level, Vec3 hitPoint, Vec3 normal) {

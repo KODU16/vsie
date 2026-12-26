@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.aeroie_custom.client;
 
+import com.kodu16.vsie.utility.NbtUtf8;
+
 import com.kodu16.vsie.content.aeroie_custom.*;
 import com.kodu16.vsie.utility.ItemStackNbt;
 import com.kodu16.vsie.vsie;
@@ -21,7 +23,7 @@ public final class CustomDeviceIcons {
     public static Icon icon(CustomDeviceDefinition definition) { return icon(definition.deviceType, definition.crafting.iconPng); }
     public static Icon icon(ItemStack stack) {
         var tag = ItemStackNbt.get(stack);
-        return icon(tag == null ? "turret" : tag.getString("DeviceType"), tag == null ? "" : tag.getString("IconPng"));
+        return icon(tag == null ? "turret" : tag.getString("DeviceType"), tag == null ? "" : NbtUtf8.get(tag, "IconPng"));
     }
     public static Icon icon(String type, String encoded) {
         String safeType = CustomDeviceDefinition.DEVICE_TYPES.contains(type) ? type : "turret";

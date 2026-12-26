@@ -1,0 +1,36 @@
+{
+  "unit": "blocks",
+  "fxConeBaseDiameter": 1,
+  "measurements": [
+    {
+      "component": "turret:double_turret",
+      "fx": "custom_double_frost_fire",
+      "model": "double_cannon_barrel/double_cannon_barrel.obj",
+      "muzzlePlaneZ": 13,
+      "localWidth": 1,
+      "meshScale": 1,
+      "worldWidth": 1,
+      "pointFxScale": 1
+    },
+    {
+      "component": "turret:triple_turret",
+      "fx": "custom_triple_amber_fire",
+      "model": "triple_turret_cannon/triple_turret_cannon.obj",
+      "muzzlePlaneZ": 16,
+      "localWidth": 0.875,
+      "meshScale": 1,
+      "worldWidth": 0.875,
+      "pointFxScale": 0.875
+    },
+    {
+      "component": "weapon:electromagnetic_weapon",
+      "fx": "custom_weapon_violet_fire",
+      "model": "electromagnetic_weapon/electromagnetic_weapon.obj",
+      "muzzlePlaneZ": 11,
+      "localWidth": 0.5625,
+      "meshScale": 0.5,
+      "worldWidth": 0.28125,
+      "pointFxScale": 0.28125
+    }
+  ]
+}

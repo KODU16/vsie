@@ -37,14 +37,21 @@ public class ScanNearByShips {
             return new LinkedHashMap<>();
         }
 
-        List<ServerSubLevel> subLevels = new ArrayList<>(container.getAllSubLevels());
-        subLevels.sort(Comparator.comparingDouble(subLevel -> {
-            Vec3 center = ServerShipUtils.getStructureCenterWorld(subLevel);
-            return center == null ? Double.MAX_VALUE : center.distanceToSqr(seatWorldPos);
-        }));
-
         Map<String, Object> ships = new LinkedHashMap<>();
-        for (ServerSubLevel subLevel : subLevels) {
+        // Metadata covers unloaded ships without allocating force-load tickets for radar contacts.
+        var index = com.kodu16.vsie.content.misc.enemy_core.EnemyTargetIndex.get(serverLevel);
+        for (var entry : index.entries()) {
+            if (ownSubLevel != null && ownSubLevel.getUniqueId().equals(entry.id())) continue;
+            Map<String, Object> attr = shipAttributes(-1, entry.name(), entry.center(), entry.speed(), serverLevel);
+            attr.put("contactType", entry.wreck() ? com.kodu16.vsie.foundation.EnemyWreckState.ENEMY_WRECK : "ship");
+            if (entry.label() != null) {
+                attr.put("spawnerShip", true);
+                attr.put("shipName", entry.label().name());
+                attr.put("shipModel", entry.label().model());
+            }
+            ships.put(entry.id().toString(), attr);
+        }
+        for (ServerSubLevel subLevel : container.getAllSubLevels()) {
             if (subLevel == null || subLevel.isRemoved() || subLevel == ownSubLevel) {
                 continue;
             }
@@ -56,33 +63,49 @@ public class ScanNearByShips {
 
             // 功能：将 Sable sublevel 的世界中心和名称整理成 HUD/雷达统一使用的结构化扫描数据。
             String slug = normalizedName(subLevel);
-            Map<String, Object> attr = new HashMap<>();
-            attr.put("id", (long) subLevel.getRuntimeId());
-            attr.put("slug", slug);
+            Map<String, Object> attr = shipAttributes(subLevel.getRuntimeId(), slug, center,
+                    subLevelSpeed(subLevel), serverLevel);
             // Keep IFF names intact while adding optional blueprint/model presentation fields.
             com.kodu16.vsie.integration.spawner.SpawnerShipLabels.copyToScan(subLevel, attr);
-            attr.put("dimension", serverLevel.dimension().location().toString());
-            attr.put("x", center.x);
-            attr.put("y", center.y);
-            attr.put("z", center.z);
-            // Function: include live ship speed so the control-seat world marker can show distance and speed on separate lines.
-            attr.put("speed", subLevelSpeed(subLevel));
-            attr.put("targetIndex", 0);
+            attr.put("contactType", com.kodu16.vsie.foundation.EnemyWreckState.isWreck(subLevel.getUserDataTag())
+                    ? com.kodu16.vsie.foundation.EnemyWreckState.ENEMY_WRECK : "ship");
             ships.put(stableShipKey(subLevel), attr);
         }
-        return ships;
+        // Loaded snapshots override archived metadata, then both share the same deterministic target order.
+        Map<String, Object> ordered = new LinkedHashMap<>();
+        ships.entrySet().stream().sorted(Comparator
+                .<Map.Entry<String, Object>>comparingDouble(entry -> {
+                    var point = ShipRadarContacts.snapshotPosition((Map<?, ?>) entry.getValue());
+                    return point == null ? Double.MAX_VALUE : point.distanceSquared(seatWorldPos.x, seatWorldPos.y, seatWorldPos.z);
+                }).thenComparing(Map.Entry::getKey)).forEach(entry -> ordered.put(entry.getKey(), entry.getValue()));
+        return ordered;
+    }
+
+    private static Map<String, Object> shipAttributes(long id, String name, Vec3 center, double speed, ServerLevel level) {
+        Map<String, Object> attr = new HashMap<>();
+        attr.put("id", id);
+        attr.put("slug", name);
+        attr.put("dimension", level.dimension().location().toString());
+        attr.put("x", center.x); attr.put("y", center.y); attr.put("z", center.z);
+        attr.put("speed", speed);
+        attr.put("targetIndex", 0);
+        return attr;
     }
 
     public static ArrayList<Vec3> scanenemyships(Iterable<?> ignored, BlockPos pos, Level level, String enemystr, String allystr) {
+        return enemyPositions(scanships(ignored, pos, level), enemystr, allystr);
+    }
+
+    /** Derive weapon positions from the same ordered snapshot that supplies HUD target numbers. */
+    public static ArrayList<Vec3> enemyPositions(Map<String, Object> ships, String enemystr, String allystr) {
         ArrayList<Vec3> enemies = new ArrayList<>();
-        Map<String, Object> ships = scanships(ignored, pos, level);
         for (Object value : ships.values()) {
             if (!(value instanceof Map<?, ?> rawMap)) {
                 continue;
             }
 
             String slug = stringValue(rawMap.get("slug"));
-            if (getPriority(enemystr, allystr, slug) != 1) {
+            if (!com.kodu16.vsie.foundation.EnemyWreckState.isWreck(rawMap) && getPriority(enemystr, allystr, slug) != 1) {
                 continue;
             }
 
@@ -122,7 +145,8 @@ public class ScanNearByShips {
             if (subLevel == null || subLevel.isRemoved() || subLevel == ownSubLevel) {
                 continue;
             }
-            if (getPriority(enemystr, allystr, normalizedName(subLevel)) != 1) {
+            if (!com.kodu16.vsie.foundation.EnemyWreckState.isWreck(subLevel.getUserDataTag())
+                    && getPriority(enemystr, allystr, normalizedName(subLevel)) != 1) {
                 continue;
             }
             if (ServerShipUtils.getStructureCenterWorld(subLevel) == null) {
@@ -135,11 +159,28 @@ public class ScanNearByShips {
     }
 
     public static SubLevel scanEnemySubLevelByIndex(Iterable<?> ignored, BlockPos pos, Level level, String enemystr, String allystr, int lockedEnemyIndex) {
-        ArrayList<SubLevel> enemies = scanEnemySubLevels(ignored, pos, level, enemystr, allystr);
-        if (enemies.isEmpty()) {
+        return scanEnemySubLevelByIndex(scanships(ignored, pos, level), level, enemystr, allystr, lockedEnemyIndex);
+    }
+
+    public static SubLevel scanEnemySubLevelByIndex(Map<String, Object> ships, Level level,
+                                                    String enemystr, String allystr, int lockedEnemyIndex) {
+        if (!(level instanceof ServerLevel serverLevel)) return null;
+        var container = SubLevelContainer.getContainer(serverLevel);
+        if (container == null) return null;
+        List<String> enemies = new ArrayList<>();
+        for (var entry : ships.entrySet()) {
+            if (entry.getValue() instanceof Map<?, ?> attr
+                    && (com.kodu16.vsie.foundation.EnemyWreckState.isWreck(attr)
+                    || getPriority(enemystr, allystr, stringValue(attr.get("slug"))) == 1)) enemies.add(entry.getKey());
+        }
+        if (enemies.isEmpty()) return null;
+        // A metadata-only contact occupies its own index and must never select a different loaded enemy.
+        try {
+            var ship = container.getSubLevel(UUID.fromString(enemies.get(Math.floorMod(lockedEnemyIndex, enemies.size()))));
+            return ship == null || ship.isRemoved() ? null : ship;
+        } catch (IllegalArgumentException ignored) {
             return null;
         }
-        return enemies.get(Math.floorMod(lockedEnemyIndex, enemies.size()));
     }
 
     public static int getPriority(String a, String b, String c) {
@@ -174,7 +215,7 @@ public class ScanNearByShips {
             @SuppressWarnings("unchecked")
             Map<String, Object> attr = (Map<String, Object>) rawMap;
             String slug = String.valueOf(attr.getOrDefault("slug", ""));
-            if (getPriority(enemystr, allystr, slug) == 1) {
+            if (com.kodu16.vsie.foundation.EnemyWreckState.isWreck(attr) || getPriority(enemystr, allystr, slug) == 1) {
                 // 功能：写入敌方目标编号，客户端 HUD 用同一个编号显示和确认当前 TGT。
                 attr.put("targetIndex", targetIndex++);
             } else {

@@ -16,6 +16,13 @@ import java.util.UUID;
 @SuppressWarnings("removal")
 public class ClientDataManager {
     private static final Map<UUID, ControlSeatClientData> playerDataMap = new HashMap<>();
+    @EventBusSubscriber(modid = "vsie", value = Dist.CLIENT)
+    public static final class NetworkLifecycle {
+        @SubscribeEvent public static void disconnect(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+            // A different save may reuse the same player UUID and dimension identifier.
+            playerDataMap.clear();
+        }
+    }
 
     public static ControlSeatClientData getClientData(Player player) {
         if (player == null) {

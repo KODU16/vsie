@@ -1,5 +1,7 @@
 package com.kodu16.vsie.content.aeroie_custom;
 
+import com.kodu16.vsie.utility.NbtUtf8;
+
 import com.kodu16.vsie.content.aeroie_custom.client.CustomDeviceSelectorScreen;
 import com.kodu16.vsie.registries.vsieBlocks;
 import com.kodu16.vsie.utility.ItemStackNbt;
@@ -24,6 +26,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
+import java.io.IOException;
 import java.util.List;
 
 /** Shift-selects a saved definition and places its passive Gecko block on a block face. */
@@ -36,13 +39,13 @@ public final class CustomDevicePlacerItem extends Item {
 
     public static String getDefinitionJson(ItemStack stack) {
         CompoundTag tag = ItemStackNbt.get(stack);
-        return tag == null ? "" : tag.getString(DEFINITION_TAG);
+        return tag == null ? "" : NbtUtf8.get(tag, DEFINITION_TAG);
     }
 
     public static void setDefinitionJson(ItemStack stack, String json) {
         CustomDeviceDefinition definition = CustomDeviceDefinition.fromJson(json);
         CompoundTag tag = ItemStackNbt.getOrCreate(stack);
-        tag.putString(DEFINITION_TAG, definition.toJson());
+        NbtUtf8.put(tag, DEFINITION_TAG, definition.toJson());
         ItemStackNbt.set(stack, tag);
     }
 
@@ -95,6 +98,16 @@ public final class CustomDevicePlacerItem extends Item {
         Player player = context.getPlayer();
         if (player == null || player.isSpectator()) return InteractionResult.FAIL;
         if (level.isClientSide) return InteractionResult.SUCCESS;
+        // Validate the placement budget before changing the world or consuming a crafted part.
+        try {
+            if (CustomDeviceResourceGuard.exceedsPlacementBoneLimit(definition)) {
+                player.displayClientMessage(Component.translatable("tooltip.vsie.custom_part.bone_limit")
+                        .withStyle(ChatFormatting.RED), true);
+                return InteractionResult.FAIL;
+            }
+        } catch (IOException | RuntimeException exception) {
+            return InteractionResult.FAIL;
+        }
         if (CustomDeviceResourceGuard.firstMissingObj(definition).isPresent()) return InteractionResult.FAIL;
         BlockPos clicked = context.getClickedPos();
         int[] targetCoordinates = CustomDeviceAnchor.placementTarget(
@@ -126,6 +139,10 @@ public final class CustomDevicePlacerItem extends Item {
             level.removeBlock(target, false);
             return InteractionResult.FAIL;
         }
+        // Custom placement writes blocks directly; enqueue only after the definition is initialized.
+        com.kodu16.vsie.content.controlseat.server.PlacedPeripheralAutoLink.queue(blockEntity);
+        // Mirror only the authored definition, never live inventory or seat metadata.
+        CustomDeviceSymmetry.place(context, target, state, definition.toJson(), consume);
         if (consume) context.getItemInHand().shrink(1);
         player.displayClientMessage(Component.translatable(
                 "item.vsie.custom_turret_placer.placed", definition.name), true);
@@ -139,9 +156,14 @@ public final class CustomDevicePlacerItem extends Item {
             CustomDeviceDefinition definition = CustomDeviceDefinition.fromJson(getDefinitionJson(stack));
             tooltip.add(Component.translatable("item.vsie.custom_turret_placer.selected", definition.name)
                     .withStyle(ChatFormatting.AQUA));
+            // The operator placer has the same placement policy as the crafted item.
+            if (definition.exceedsPlacementBoneLimit()) {
+                tooltip.add(Component.translatable("tooltip.vsie.custom_part.bone_limit").withStyle(ChatFormatting.RED));
+            }
             // Show provenance on the item as well as in the shared definition selector.
             tooltip.add(Component.translatable("screen.vsie.custom_gecko.source." + definition.assetSource)
                     .withStyle(ChatFormatting.GRAY));
+            definition.libraryOrigin().forEach(line -> tooltip.add(line.copy().withStyle(ChatFormatting.GRAY)));
         } catch (IllegalArgumentException exception) {
             tooltip.add(Component.translatable("item.vsie.custom_turret_placer.unselected")
                     .withStyle(ChatFormatting.GRAY));

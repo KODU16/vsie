@@ -103,7 +103,8 @@ public final class LibraryFxAssets {
             Path path = root.resolve(id.getNamespace()).resolve(id.getPath()).normalize();
             if (path.startsWith(root)) { byte[] bytes = readFile(path); if (bytes != null) return bytes; }
         }
-        return id.getNamespace().startsWith("aeroie_library_") ? reader.read(id) : null;
+        // The caller can also resolve assets supplied by enabled resource packs.
+        return reader.read(id);
     }
     private static byte[] readFile(Path path) throws IOException {
         if (!Files.isRegularFile(path)) return null;

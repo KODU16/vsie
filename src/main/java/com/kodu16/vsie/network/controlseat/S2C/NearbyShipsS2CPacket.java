@@ -51,6 +51,8 @@ public class NearbyShipsS2CPacket implements CustomPacketPayload {
             // Carry the server's measured speed instead of letting marker labels fall back to zero.
             buf.writeDouble(toSpeed(attr.get("speed")));
             buf.writeVarInt(toInt(attr.get("targetIndex")));
+            // Contact classification must reach the HUD independently of the unchanged IFF/display name.
+            buf.writeUtf(com.kodu16.vsie.integration.spawner.SpawnerShipLabel.text(attr.get("contactType")));
             // Structured labels are optional; ordinary ships carry no extra strings.
             boolean spawnerShip = Boolean.TRUE.equals(attr.get("spawnerShip"));
             buf.writeBoolean(spawnerShip);
@@ -80,6 +82,7 @@ public class NearbyShipsS2CPacket implements CustomPacketPayload {
             // Keep this field in the same order as encode, ahead of target indexes and optional labels.
             attr.put("speed", buf.readDouble());
             attr.put("targetIndex", buf.readVarInt());
+            attr.put("contactType", buf.readUtf());
             // Read the same optional fields so clients never infer blueprint identity from a name.
             if (buf.readBoolean()) {
                 attr.put("spawnerShip", true);
@@ -114,6 +117,7 @@ public class NearbyShipsS2CPacket implements CustomPacketPayload {
                 }
 
                 clientData.shipsData = pkt.shipsData;
+                com.kodu16.vsie.foundation.client.EnemyWreckClientState.accept(pkt.shipsData);
             });
         }
     }

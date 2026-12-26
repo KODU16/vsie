@@ -7,11 +7,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Per-enemy configuration must not share mutable skill data or allow invalid energy/probability values. */
 class EnemyAiSettingsTest {
-    @Test void aggressionHasANeutralMigrationDefaultAndSafePercentageBounds() {
-        // Save/network inputs must preserve the endpoint semantics and reject non-finite percentages.
+    @Test void aggressionHasANeutralMigrationDefaultAndPreservesFiniteValuesAboveOneHundred() {
+        // Stored values may exceed 100; the skill runtime treats them as certain aggression.
         assertEquals(50, new EnemyAiSettings(100, 0, Map.of()).aggressionPercent());
         assertEquals(0, new EnemyAiSettings(100, 0, Map.of(), -1).aggressionPercent());
-        assertEquals(100, new EnemyAiSettings(100, 0, Map.of(), 101).aggressionPercent());
+        assertEquals(101, new EnemyAiSettings(100, 0, Map.of(), 101).aggressionPercent());
         assertEquals(50, new EnemyAiSettings(100, 0, Map.of(), Double.NaN).aggressionPercent());
     }
 

@@ -11,7 +11,18 @@ import net.minecraft.nbt.NbtOps;
 
 /** A visual-only snapshot; no device logic, references to editable definitions, or recursive projectiles. */
 public final class CustomProjectileModel {
-    private static final Gson GSON = new Gson();
+    // NBT represents JSON booleans as byte numbers; accept legacy numeric booleans recursively.
+    private static final com.google.gson.JsonDeserializer<Boolean> NBT_BOOLEAN = (json,type,context) -> {
+        if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isNumber()) {
+            double value = json.getAsDouble();
+            if (value == 0 || value == 1) return value == 1;
+            throw new com.google.gson.JsonParseException("Invalid NBT boolean: " + value);
+        }
+        return json.getAsBoolean();
+    };
+    private static final Gson GSON = new com.google.gson.GsonBuilder()
+            .registerTypeAdapter(boolean.class,NBT_BOOLEAN)
+            .registerTypeAdapter(Boolean.class,NBT_BOOLEAN).create();
     public String source = "default";
     public String resourceType = "decoration";
     public String name = "";

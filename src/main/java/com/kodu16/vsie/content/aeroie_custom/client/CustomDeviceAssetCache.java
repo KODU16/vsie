@@ -184,7 +184,8 @@ public final class CustomDeviceAssetCache {
                 ignored -> CustomObjMaterialResolver.resolveTextures(deviceType, modelPath));
     }
 
-    static void invalidateMeshes() {
+    /** Drops file-backed render entries when the active library root changes. */
+    public static void invalidateMeshes() {
         // An explicit editor refresh bypasses the routine timestamp polling interval.
         FILE_STAMPS.clear();
         PENDING.values().forEach(pending -> pending.task.cancel(true)); PENDING.clear(); LOADER.purge();

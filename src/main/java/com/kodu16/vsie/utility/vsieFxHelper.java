@@ -30,6 +30,8 @@ import java.util.Optional;
 import java.util.function.Function;
 
 public final class vsieFxHelper {
+    // Missing external effects are reported once, rather than silently failing on every projectile frame.
+    private static final java.util.Set<ResourceLocation> FAILED_CUSTOM_FX = java.util.concurrent.ConcurrentHashMap.newKeySet();
     // Extracts FX units while supporting both flat data and nested "fx" data.
     public static Optional<FxData.FxUnit> extractFxUnit(@Nullable FxData fxData, Function<FxData, FxData.FxUnit> mapper) {
         return Optional.ofNullable(fxData).map(data -> data.resolveUnit(mapper));
@@ -47,7 +49,19 @@ public final class vsieFxHelper {
             customFx.deserializeNBT(com.lowdragmc.lowdraglib2.Platform.getFrozenRegistry(),
                     NbtIo.readCompressed(stream, NbtAccounter.unlimitedHeap()));
             return customFx;
-        } catch (Exception ignored) {
+        } catch (Exception externalFailure) {
+            // Bundled examples remain usable even when an old placed snapshot references a missing external copy.
+            String path = location.getPath().equals("aeroie_projectile_trail") ? "custom_double_frost_wake" : location.getPath();
+            var bundled = ResourceLocation.fromNamespaceAndPath("vsie", "fx/" + path + ".fx");
+            var resource = Minecraft.getInstance().getResourceManager().getResource(bundled);
+            if (resource.isPresent()) try (var stream = resource.get().open()) {
+                FX fallback = new FX(); fallback.setFxLocation(location);
+                fallback.deserializeNBT(com.lowdragmc.lowdraglib2.Platform.getFrozenRegistry(),
+                        NbtIo.readCompressed(stream, NbtAccounter.unlimitedHeap()));
+                return fallback;
+            } catch (Exception bundledFailure) { externalFailure.addSuppressed(bundledFailure); }
+            if (FAILED_CUSTOM_FX.add(location)) com.mojang.logging.LogUtils.getLogger().warn(
+                    "[AeroIE] Cannot load custom projectile/muzzle FX {}", location, externalFailure);
             return null;
         }
     }
@@ -118,6 +132,7 @@ public final class vsieFxHelper {
     public static void clientTriggerPositionEffectFx(FxPositionS2CPacket triggerPacket) {
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null) {
+            com.kodu16.vsie.content.misc.spawn.SpawnArrivalClientEffects.accept(level,triggerPacket);
             // Shield ripples use batched texture quads; do not also create the old Photon particles.
             if (com.kodu16.vsie.content.shield.client.ShieldHitEffects.ID.equals(triggerPacket.getFx())) {
                 com.kodu16.vsie.content.shield.client.ShieldHitEffects.play(level, triggerPacket);
@@ -129,6 +144,8 @@ public final class vsieFxHelper {
                 var effect = AeroIEEffectVisibility.mark(new WorldPositionEffectExecutor(fx,level,
                         new Vec3(triggerPacket.getX(),triggerPacket.getY(),triggerPacket.getZ()),
                         new Vec3(triggerPacket.getVelocityX(),triggerPacket.getVelocityY(),triggerPacket.getVelocityZ())));
+                // The opening shell and all child emitters share the same ship pose.
+                effect.follow(triggerPacket.anchor());
                 effect.setRotation(new Quaternionf(triggerPacket.getRotation()));
                 effect.setScale(triggerPacket.getScale());
                 effect.setForcedDeath(triggerPacket.isForceDead());

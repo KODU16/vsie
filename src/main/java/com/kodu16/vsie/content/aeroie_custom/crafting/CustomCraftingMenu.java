@@ -16,7 +16,12 @@ import java.util.*;
 
 /** A real inventory menu; the server checks all costs before changing any player slot. */
 public final class CustomCraftingMenu extends AbstractContainerMenu {
-    public static final int WIDTH = 360, HEIGHT = 240, INV_X = 12, INV_Y = 149, HOTBAR_Y = 207;
+    // Keep server inventory slots aligned with the six-row browser's enlarged client layout.
+    public static final int BROWSER_ROWS = 6, BROWSER_ROW_HEIGHT = 24;
+    public static final int BROWSER_HEIGHT = BROWSER_ROWS * BROWSER_ROW_HEIGHT + 4;
+    public static final int EXTRA_HEIGHT = (BROWSER_ROWS - 3) * BROWSER_ROW_HEIGHT;
+    public static final int WIDTH = 360, HEIGHT = 240 + EXTRA_HEIGHT;
+    public static final int INV_X = 12, INV_Y = 149 + EXTRA_HEIGHT, HOTBAR_Y = 207 + EXTRA_HEIGHT;
     private final BlockPos pos;
     private final List<CustomDeviceDefinition> definitions;
     public CustomCraftingMenu(int id, Inventory inventory, BlockPos pos, List<CustomDeviceDefinition> definitions) {
@@ -28,7 +33,8 @@ public final class CustomCraftingMenu extends AbstractContainerMenu {
     }
     public List<CustomDeviceDefinition> definitions() { return Collections.unmodifiableList(definitions); }
     public void receiveEntry(int index, CustomDeviceDefinition definition) {
-        if (index == definitions.size() && index < CustomCraftingCatalog.MAX_ENTRIES) definitions.add(definition);
+        if (index >= 0 && index < definitions.size()) definitions.set(index, definition);
+        else if (index == definitions.size() && index < CustomCraftingCatalog.MAX_ENTRIES) definitions.add(definition);
     }
     public void sendCatalog(ServerPlayer player) {
         for (int i = 0; i < definitions.size(); i++) ModNetworking.sendToPlayer(

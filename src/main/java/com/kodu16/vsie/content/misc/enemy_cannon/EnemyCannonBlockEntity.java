@@ -87,6 +87,9 @@ public class EnemyCannonBlockEntity extends BlockEntity implements MenuProvider,
     }
 
     public boolean isReadyToFire(long gameTime) {
+        // A blueprint can carry an absolute deadline from a different world or a later saved clock.
+        long deadline = EnemyWeaponCooldown.deadline(nextAllowedFireGameTime, gameTime, cooldownTicks);
+        if (deadline != nextAllowedFireGameTime) { nextAllowedFireGameTime = deadline; setChanged(); }
         return !projectileInventory.getStackInSlot(0).isEmpty() && gameTime >= nextAllowedFireGameTime;
     }
 

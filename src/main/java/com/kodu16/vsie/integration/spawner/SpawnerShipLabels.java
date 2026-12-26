@@ -76,7 +76,8 @@ public final class SpawnerShipLabels {
             metadata.putString("Pack", pack);
             metadata.putString("Blueprint", blueprint);
             metadata.putString("Name", name.isBlank() ? "Ship" : name);
-            metadata.putString("Model", definition == null ? "" : definition.model());
+            metadata.putString("Model", definition == null || definition.model().isBlank()
+                    ? stockModel(pack, blueprint) : definition.model());
             CompoundTag data = ship.getUserDataTag() == null ? new CompoundTag() : ship.getUserDataTag().copy();
             data.put(TAG, metadata);
             ship.setUserDataTag(data);
@@ -90,12 +91,38 @@ public final class SpawnerShipLabels {
 
     /** Scanner sends structured presentation fields separately from the original name. */
     public static void copyToScan(ServerSubLevel ship, Map<String, Object> attributes) {
-        CompoundTag data = ship.getUserDataTag();
-        if (data == null || !data.contains(TAG, Tag.TAG_COMPOUND)) return;
-        CompoundTag label = data.getCompound(TAG);
+        var label = fromUserData(ship.getUserDataTag());
+        if (label == null) return;
         attributes.put("spawnerShip", true);
-        attributes.put("shipName", label.getString("Name"));
-        attributes.put("shipModel", label.getString("Model"));
+        attributes.put("shipName", label.name());
+        attributes.put("shipModel", label.model());
+    }
+
+    /** Read labels from live or archived ship metadata without loading its blocks. */
+    public static SpawnerShipLabel fromUserData(CompoundTag data) {
+        if (data == null || !data.contains(TAG, Tag.TAG_COMPOUND)) return null;
+        var label = data.getCompound(TAG);
+        String model = label.getString("Model");
+        if (model.isBlank()) model = stockModel(label.getString("Pack"), label.getString("Blueprint"));
+        return new SpawnerShipLabel(label.getString("Name"), model);
+    }
+
+    /** Recover stock XIR models and EAS classes for old saved labels without model fields. */
+    private static String stockModel(String pack, String blueprint) {
+        String file = blueprint.replace('\\', '/');
+        file = file.substring(file.lastIndexOf('/') + 1);
+        int classMarker = file.toLowerCase(java.util.Locale.ROOT).indexOf("_class_");
+        if (classMarker > 0) {
+            // EAS blueprint names encode the class before _class_; eas_ is only a file prefix.
+            String type = file.substring(0, classMarker).replaceFirst("(?i)^eas_", "");
+            return type.replace('_', ' ').toUpperCase(java.util.Locale.ROOT);
+        }
+        for (char model : "FMNTPH".toCharArray()) {
+            String lower = String.valueOf(model).toLowerCase(java.util.Locale.ROOT);
+            if (("ebl_xir_" + lower + "_deepspace").equalsIgnoreCase(pack)
+                    || ("xir " + lower + ".nbt").equalsIgnoreCase(blueprint)) return String.valueOf(model);
+        }
+        return "";
     }
 
     private static String field(JsonObject object, String key) {

@@ -22,6 +22,7 @@ public final class BlueprintCustomAssets {
     }
     private static byte[] capture(CustomDeviceDefinition source, Function<String, Path> devicePath,
             Function<String, Path> fxPath, Function<String, Path> projectilePath) throws IOException {
+        if (source.isLibraryPart() || source.usesLibraryAssets()) throw new IOException("Published AeroIE parts are read-only");
         Map<String, byte[]> files = new TreeMap<>();
         Set<String> device = new LinkedHashSet<>(), fx = new LinkedHashSet<>();
         add(device, source.geckoModel); add(device, source.geckoTexture); add(device, source.fireAnimation);
@@ -33,14 +34,16 @@ public final class BlueprintCustomAssets {
             byte[] bytes = read(devicePath.apply(path));
             files.put("device/" + logical(path), bytes);
             List<String> dependencies = new ArrayList<>();
-            if (path.endsWith(".obj")) {
+            // Match the case-insensitive extension check used by definitions and archive paths.
+            String lower = path.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".obj")) {
                 dependencies.addAll(WavefrontMaterialContract.materialLibraries(new String(bytes, StandardCharsets.UTF_8)));
                 // Legacy models may omit mtllib but still have a same-name material file.
                 if (dependencies.isEmpty()) {
                     String mtl = path.substring(0, path.length() - 4) + ".mtl";
                     if (Files.isRegularFile(devicePath.apply(mtl)) && device.add(mtl)) queue.add(mtl);
                 }
-            } else if (path.endsWith(".mtl"))
+            } else if (lower.endsWith(".mtl"))
                 dependencies.addAll(WavefrontMaterialContract.diffuseTexturesByMaterial(new String(bytes, StandardCharsets.UTF_8)).values());
             for (String dependency : dependencies) {
                 Path parent = Path.of(path).getParent();
@@ -50,6 +53,9 @@ public final class BlueprintCustomAssets {
             if (device.size() + fx.size() > 256) throw new IOException("Blueprint file limit");
         }
         for (String path : fx) files.put("fx/" + logical(path) + ".fx", read(fxPath.apply(path)));
+        // OGG bytes travel inside the same bounded snapshot as model and Photon dependencies.
+        for (String path : new LinkedHashSet<>(List.of(source.fireSound, source.workSound)))
+            if (!path.isBlank()) files.put("sound/" + logical(path), CustomSoundResources.read(CustomSoundResources.resolve(path)));
         CustomDeviceDefinition definition = CustomDeviceDefinition.fromJson(source.toJson());
         // Snapshot projectile dependencies from their own library into this blueprint's isolated device root.
         captureProjectile(source.projectileModel, projectilePath, files);
@@ -78,13 +84,14 @@ public final class BlueprintCustomAssets {
             String key = "device/" + projectileLogical(path);
             if (files.putIfAbsent(key, bytes) != null) throw new IOException("Projectile blueprint asset collision: " + key);
             List<String> dependencies = new ArrayList<>();
-            if (path.endsWith(".obj")) {
+            String lower = path.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".obj")) {
                 dependencies.addAll(WavefrontMaterialContract.materialLibraries(new String(bytes, StandardCharsets.UTF_8)));
                 if (dependencies.isEmpty()) {
                     String mtl = path.substring(0, path.length() - 4) + ".mtl";
                     if (Files.isRegularFile(resolver.apply(mtl)) && included.add(mtl)) queue.add(mtl);
                 }
-            } else if (path.endsWith(".mtl"))
+            } else if (lower.endsWith(".mtl"))
                 dependencies.addAll(WavefrontMaterialContract.diffuseTexturesByMaterial(new String(bytes, StandardCharsets.UTF_8)).values());
             for (String dependency : dependencies) {
                 Path parent = Path.of(path).getParent();
@@ -106,15 +113,20 @@ public final class BlueprintCustomAssets {
         return path.replaceFirst("^(geckolib/)?_blueprints/[a-f0-9]{64}/", "$1");
     }
     public static String importedPath(String hash, String path) {
+        return importedPath(hash, path, "_blueprints");
+    }
+
+    private static String importedPath(String hash, String path, String cacheFolder) {
         if (path.isBlank()) return path;
-        return path.startsWith("geckolib/") ? "geckolib/_blueprints/" + hash + "/" + path.substring(9)
-                : "_blueprints/" + hash + "/" + path;
+        return path.startsWith("geckolib/") ? "geckolib/" + cacheFolder + "/" + hash + "/" + path.substring(9)
+                : cacheFolder + "/" + hash + "/" + path;
     }
 
     public static Optional<String> hash(CustomDeviceDefinition definition) {
         List<String> paths = new ArrayList<>(List.of(definition.geckoModel, definition.geckoTexture, definition.fireAnimation));
         for (var bone : definition.bones) { paths.add(bone.model); paths.add(bone.texture); paths.add(bone.pointFx.fx); }
         paths.add(definition.projectileFx.fx);
+        paths.add(definition.fireSound); paths.add(definition.workSound);
         paths.addAll(definition.projectileModel.paths());
         for (String path : paths) {
             var matcher = java.util.regex.Pattern.compile("^(?:geckolib/)?_blueprints/([a-f0-9]{64})/").matcher(path);
@@ -131,15 +143,30 @@ public final class BlueprintCustomAssets {
 
     /** Installs a verified snapshot into an explicit, isolated library root. */
     public static CustomDeviceDefinition install(byte[] bytes, String hash, Path deviceRoot, Path fxRoot) throws IOException {
+        return install(bytes, hash, deviceRoot, fxRoot, CustomSoundResources.root(), "_blueprints");
+    }
+
+    /** Library assets use a reserved runtime directory, outside authoring choosers. */
+    public static CustomDeviceDefinition installLibrary(byte[] bytes, String hash, String type) throws IOException {
+        Path root = CustomLibraryPackages.directory();
+        return install(bytes, hash, root.resolve(type), root.resolveSibling("AeroIE").resolve("fx"),
+                root.resolve("sounds"), "_library_assets");
+    }
+
+    private static CustomDeviceDefinition install(byte[] bytes, String hash, Path deviceRoot, Path fxRoot,
+                                                  Path soundRoot, String cacheFolder) throws IOException {
         if (!BlueprintAssetBundle.hash(bytes).equals(hash)) throw new IOException("Blueprint asset hash mismatch");
         var bundle = BlueprintAssetBundle.decode(bytes);
         CustomDeviceDefinition definition = CustomDeviceDefinition.fromJson(bundle.definition());
+        // A portable bundle cannot assign its own package origin.
+        definition.clearLibraryOrigin();
         // Validate every target before writing; only this package's isolated hash directory is writable.
         Map<Path, byte[]> targets = new LinkedHashMap<>();
         for (var file : bundle.files().entrySet()) {
             String key = BlueprintAssetBundle.safePath(file.getKey());
-            Path root = key.startsWith("device/") ? deviceRoot : fxRoot;
-            String relative = importedPath(hash, key.substring(key.indexOf('/') + 1));
+            Path root = key.startsWith("device/") ? deviceRoot : key.startsWith("sound/") ? soundRoot : fxRoot;
+            if (key.startsWith("sound/")) CustomSoundResources.normalize(key.substring(6));
+            String relative = importedPath(hash, key.substring(key.indexOf('/') + 1), cacheFolder);
             Path target = root.resolve(relative).toAbsolutePath().normalize();
             if (!target.startsWith(root.toAbsolutePath().normalize())) throw new IOException("Blueprint asset escapes root");
             // Imported files may not follow a pre-existing symlink out of their owned directory.
@@ -154,7 +181,7 @@ public final class BlueprintCustomAssets {
                         || !Arrays.equals(Files.readAllBytes(target.getKey()), target.getValue())) throw new IOException("Blueprint cache conflict");
             } else Files.write(target.getKey(), target.getValue(), StandardOpenOption.CREATE_NEW);
         }
-        remap(definition, path -> importedPath(hash, path));
+        remap(definition, path -> importedPath(hash, path, cacheFolder));
         definition.normalizeAndValidate();
         return definition;
     }
@@ -163,6 +190,7 @@ public final class BlueprintCustomAssets {
         definition.geckoModel = map.apply(definition.geckoModel); definition.geckoTexture = map.apply(definition.geckoTexture);
         definition.fireAnimation = map.apply(definition.fireAnimation); definition.projectileFx.fx = map.apply(definition.projectileFx.fx);
         definition.projectileModel.remap(map);
+        definition.fireSound = map.apply(definition.fireSound); definition.workSound = map.apply(definition.workSound);
         for (var bone : definition.bones) { bone.model = map.apply(bone.model); bone.texture = map.apply(bone.texture); bone.pointFx.fx = map.apply(bone.pointFx.fx); }
     }
 }

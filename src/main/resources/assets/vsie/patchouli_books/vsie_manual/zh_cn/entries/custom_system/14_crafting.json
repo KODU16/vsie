@@ -1,0 +1,31 @@
+{
+  "name": "14 · 合成与量产",
+  "icon": "vsie:aeroie_custom_crafting_bench",
+  "category": "vsie:custom_system",
+  "sortnum": 14,
+  "extra_recipe_mappings": {
+    "vsie:aeroie_custom_crafting_bench": 3
+  },
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "图标和合成表",
+      "text": "部件做好之后，还要让玩家能在生存里造出来。在制作部件时的「图标和合成表」面板就是干这个的。$(br2)图标：选一张 PNG，不超过 64 KiB、不超过 512×512；留空则使用默认图标。$(br2)材料表：每行一个物品 ID 加数量，最多 32 行，数量 1–2304；留空默认铁 ×1。$(br2)点「应用」写入定义，再保存，让服务端读到它（见第 13 章）。配方由服务端决定，客户端不能自选成本。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "自定义部件合成台",
+      "text": "合成台用工作台、铁锭、淡蓝色染料和红石合成（见下页）。$(br2)界面顶部是四个类型标签；选中后会列举可用部件，中间是可旋转的预览，下方列出材料的「拥有 / 需要」，凑够才能点「合成」。"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "产出与消耗",
+      "text": "每次合成产出 1 个部件，最多堆叠 64；背包里已有同类部件就并入堆叠，否则掉落在旁边。$(br2)部件只在成功放置时消耗——拿在手里对着合适的面右键即可放下，放不下不会损失。$(br2)注意，合成台只列出服务端已读到、且资源完整的部件：如发现问题或显示不全，尝试执行 /aeroie refresh_custom_devices 或重新连接。"
+    },
+    {
+      "type": "patchouli:crafting",
+      "recipe": "vsie:aeroie_custom_crafting_bench",
+      "text": "工作台居中，正上方淡蓝色染料，左右两侧红石，其余六格铁锭。"
+    }
+  ]
+}

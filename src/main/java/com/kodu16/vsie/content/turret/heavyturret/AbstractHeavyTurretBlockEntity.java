@@ -77,7 +77,10 @@ public abstract class AbstractHeavyTurretBlockEntity extends AbstractTurretBlock
 
     public void tick() {
         if (this.getLevel() == null || this.getLevel().isClientSide()) { return; }
+        if (tickEnemyTurret()) return;
 
+        // This tick path bypasses the ordinary turret tick, so maintain seat-owned FE here too.
+        refreshPowerSource();
         tickFireCooldown(isHeavyFireRequested());
 
         if (!hasInitialized){
@@ -95,13 +98,21 @@ public abstract class AbstractHeavyTurretBlockEntity extends AbstractTurretBlock
         // Function: heavy turrets share the same mount-aware Yoffset transform as ordinary turrets.
         currentworldpos = getTurretAimOriginWorld();
 
+        // Stop before refreshing/acquiring targets when a linked consuming turret loses power.
+        if (!hasControlSeatPower()) {
+            clearControlSeatTargeting(); clearSpecificEnemy();
+            armedChannelFromCtrl(0); channelFromCtrl(0);
+            setAnimData(TURRET_HAS_TARGET, false); returnToDefaultRotation();
+            setAnimData(XROT, xRot0); setAnimData(YROT, yRot0); markUpdated();
+            return;
+        }
         refreshTrackedShipTarget();
 
         boolean hasTargetPos = hasHeavyTargetPos();
         if (hasTargetPos) {
             updateManualAwareTargetRot();
-            this.xRot0 = closestReachableX(xRot0, getMaxSpinSpeed(), targetxrot);
-            this.yRot0 = closestReachableY(yRot0, getMaxSpinSpeed(), targetyrot);
+            this.xRot0 = closestReachableX(xRot0, getEffectiveMaxSpinSpeed(), targetxrot);
+            this.yRot0 = closestReachableY(yRot0, getEffectiveMaxSpinSpeed(), targetyrot);
             setAnimData(TURRET_HAS_TARGET, true);
 
             boolean firingAlignmentSatisfied = xOK && yOK;
@@ -113,7 +124,7 @@ public abstract class AbstractHeavyTurretBlockEntity extends AbstractTurretBlock
                     return;
                 }
                 // Function: heavy turrets share the same internal ammo row, so each aligned shot must spend one round first.
-                if (!consumeAmmoForShot()) {
+                if (!hasStandaloneEnergyForShot() || !consumeAmmoForShot()) {
                     return;
                 }
                 fireTargetOverride = fireTarget;
@@ -129,6 +140,7 @@ public abstract class AbstractHeavyTurretBlockEntity extends AbstractTurretBlock
                     } else {
                         shootManualTarget(fireTarget);
                     }
+                    consumeStandaloneEnergyForShot();
                     consumeFireCooldown();
                 } finally {
                     fireTargetOverride = null;
@@ -146,6 +158,17 @@ public abstract class AbstractHeavyTurretBlockEntity extends AbstractTurretBlock
         this.setAnimData(XROT, xRot0);
         this.setAnimData(YROT, yRot0);
         this.markUpdated();
+    }
+
+    @Override
+    protected void fireEnemyTarget(boolean shipTarget) {
+        // Heavy projectiles and beams use their existing heavy firing endpoint.
+        fireTargetOverride = super.targetPos;
+        try {
+            super.fireEnemyTarget(shipTarget);
+        } finally {
+            fireTargetOverride = null;
+        }
     }
 
     //heavy turret only

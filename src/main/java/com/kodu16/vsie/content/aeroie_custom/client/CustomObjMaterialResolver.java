@@ -39,8 +39,10 @@ final class CustomObjMaterialResolver {
             String objSource = readSmallText(objPath);
             List<String> materialLibraries = WavefrontMaterialContract.materialLibraries(objSource);
             if (materialLibraries.isEmpty()) {
-                int extension = model.lastIndexOf('.');
-                materialLibraries = List.of((extension >= 0 ? model.substring(0, extension) : model) + ".mtl");
+                // The implicit MTL name is a sibling filename, just like an explicit mtllib entry.
+                String filename = Path.of(model).getFileName().toString();
+                int extension = filename.lastIndexOf('.');
+                materialLibraries = List.of((extension >= 0 ? filename.substring(0, extension) : filename) + ".mtl");
             }
             Map<String, String> textures = new LinkedHashMap<>();
             for (String materialLibrary : materialLibraries) {

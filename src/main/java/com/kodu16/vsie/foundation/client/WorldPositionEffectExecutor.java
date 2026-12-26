@@ -16,6 +16,22 @@ public class WorldPositionEffectExecutor extends FXEffectExecutor {
     private static final Set<WorldPositionEffectExecutor> ACTIVE=Collections.newSetFromMap(new WeakHashMap<>());
     private final Vec3 position,velocityPerTick;
     private int age;
+    private com.kodu16.vsie.network.fx.FxPositionS2CPacket.Anchor anchor;
+    public void follow(com.kodu16.vsie.network.fx.FxPositionS2CPacket.Anchor value) { anchor = value; }
+
+    // Reproject the local anchor before emission and every frame, never integrate launch velocity.
+    private void followShip() {
+        var ships = dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+        if (ships == null || !(ships.getSubLevel(anchor.ship()) instanceof dev.ryanhcode.sable.sublevel.ClientSubLevel ship)
+                || ship.isRemoved()) return;
+        var pose = ship.renderPose();
+        var p = pose.transformPosition(anchor.point());
+        runtime.root.updatePos(new Vector3f((float)p.x,(float)p.y,(float)p.z).add(offset));
+        runtime.root.updateRotation(new org.joml.Quaternionf(pose.orientation()).mul(anchor.orientation()));
+    }
+    @Override public void updateFXObjectFrame(IFXObject object, float partialTicks) {
+        if (anchor != null && runtime != null && object == runtime.root) followShip();
+    }
     public WorldPositionEffectExecutor(FX fx,Level level,Vec3 position,Vec3 velocityPerSecond) {
         super(fx,level);
         this.position=position;
@@ -32,11 +48,13 @@ public class WorldPositionEffectExecutor extends FXEffectExecutor {
         runtime.root.updatePos(new Vector3f((float)position.x,(float)position.y,(float)position.z).add(offset));
         runtime.root.updateRotation(rotation);
         runtime.root.updateScale(scale);
+        if (anchor != null) followShip();
         ACTIVE.add(this);
         runtime.emmit(this,delay);
     }
     @Override public void updateFXObjectTick(IFXObject object) {
         if (runtime!=null && object==runtime.root) {
+            if (anchor != null) { followShip(); return; }
             age++;
             object.updatePos(new Vector3f((float)(position.x+velocityPerTick.x*age),
                     (float)(position.y+velocityPerTick.y*age),(float)(position.z+velocityPerTick.z*age)).add(offset));

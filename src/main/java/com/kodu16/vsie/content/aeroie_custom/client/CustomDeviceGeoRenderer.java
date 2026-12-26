@@ -34,10 +34,9 @@ public final class CustomDeviceGeoRenderer<T extends BlockEntity & software.bern
         // Full GeckoLib geometry already rendered; OBJ composition is exclusive to the other source.
         if (blockEntity.getDefinition().isGeckoAsset()) return;
         poseStack.pushPose();
-        poseStack.translate(0.5F, 0.0F, 0.5F);
-        applyFacing(blockEntity.getBlockState(), poseStack);
-        float[] anchorOffset = CustomDeviceAnchor.rootPivotOffset(blockEntity.getDefinition());
-        poseStack.translate(anchorOffset[0] - 0.5F, anchorOffset[1], anchorOffset[2] - 0.5F);
+        // Use the exact server attachment transform for every custom non-turret model source.
+        poseStack.mulPose(com.kodu16.vsie.content.aeroie_custom.CustomDevicePointTransform.mountPose(blockEntity.getDefinition(),
+                blockEntity.getBlockState().getValue(BlockStateProperties.FACING).getSerializedName()));
         if (blockEntity instanceof CustomThrusterBlockEntity thruster) {
             // Strip the containing render pose only when sampling gameplay points.
             CustomDeviceMeshRenderer.render(blockEntity.getDefinition(), thruster, poseStack, bufferSource, packedLight,
@@ -60,42 +59,13 @@ public final class CustomDeviceGeoRenderer<T extends BlockEntity & software.bern
         if (!reRender) CustomGeckoPointLayer.render(device, bone, stack, this.blockRenderTranslations, buffers);
     }
 
-    private static void applyFacing(BlockState state, PoseStack poseStack) {
-        if (!state.hasProperty(BlockStateProperties.FACING)) {
-            return;
-        }
-        Direction facing = state.getValue(BlockStateProperties.FACING);
-        if (state.getBlock() instanceof AbstractWeaponBlock || state.getBlock() instanceof CustomDecorationBlock) {
-            switch (facing) {
-                case SOUTH -> poseStack.mulPose(Axis.YP.rotationDegrees(180));
-                case WEST -> poseStack.mulPose(Axis.YP.rotationDegrees(90));
-                case EAST -> poseStack.mulPose(Axis.YP.rotationDegrees(270));
-                case UP -> poseStack.mulPose(Axis.XP.rotationDegrees(90));
-                case DOWN -> poseStack.mulPose(Axis.XP.rotationDegrees(-90));
-                default -> {
-                }
-            }
-            return;
-        }
-        if (state.getBlock() instanceof AbstractThrusterBlock) {
-            switch (facing) {
-                case DOWN -> poseStack.mulPose(Axis.XP.rotationDegrees(180));
-                case UP -> poseStack.mulPose(Axis.XP.rotationDegrees(-90));
-                case NORTH -> poseStack.mulPose(Axis.XP.rotationDegrees(90));
-                case SOUTH -> poseStack.mulPose(Axis.XP.rotationDegrees(-90));
-                case WEST -> poseStack.mulPose(Axis.YP.rotationDegrees(90));
-                case EAST -> poseStack.mulPose(Axis.YP.rotationDegrees(-90));
-            }
-        }
-    }
-
     @Override
     protected void rotateBlock(Direction facing, PoseStack stack) {
-        // Native geometry and attachment samples must use the same device-specific mounting transform.
-        if (getAnimatable() != null && getAnimatable().getDefinition().isGeckoAsset()) {
-            applyFacing(getAnimatable().getBlockState(), stack);
-        } else {
-            super.rotateBlock(facing, stack);
-        }
+        if(getAnimatable()!=null && getAnimatable().getDefinition().isGeckoAsset()) {
+            // Gecko pre-render already adds the block center; replace its relative mount with the shared full pose.
+            var pose=new org.joml.Matrix4f().translation(-.5F,0,-.5F).mul(
+                    com.kodu16.vsie.content.aeroie_custom.CustomDevicePointTransform.mountPose(getAnimatable().getDefinition(),facing.getSerializedName()));
+            stack.mulPose(pose);
+        } else super.rotateBlock(facing,stack);
     }
 }

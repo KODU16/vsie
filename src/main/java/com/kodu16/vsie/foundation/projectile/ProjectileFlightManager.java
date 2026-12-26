@@ -27,6 +27,7 @@ import java.util.function.Predicate;
 
 /** Sole flight owner: plain data advances every server tick, regardless of chunk/entity tracking. */
 public final class ProjectileFlightManager {
+    private static final org.slf4j.Logger MISSILE_LOGGER = com.mojang.logging.LogUtils.getLogger();
     private static final Map<MinecraftServer, FlightTable<UUID, ManagedProjectile>> FLIGHTS = new WeakHashMap<>();
     // Queries run serially on the server thread; reuse primitive ids instead of boxing a set per shot.
     private static final IntOpenHashSet CHECKED = new IntOpenHashSet();
@@ -39,6 +40,7 @@ public final class ProjectileFlightManager {
         if (flight.lifetime.remaining() == 0) return false;
         flight.effects = ManagedProjectileData.effects(flight.effects);
         table.put(flight.id,flight);
+        logMissile(flight, "SPAWN", "managed data flight registered");
         ProjectileSpawnS2CPacket.send(flight,null);
         return true;
     }
@@ -53,7 +55,10 @@ public final class ProjectileFlightManager {
         if (!(entity.level() instanceof ServerLevel level)) return;
         var table = FLIGHTS.get(level.getServer());
         ManagedProjectile flight = table == null ? null : table.get(entity.getUUID());
-        if (flight != null) flight.alive = false;
+        if (flight != null && flight.alive) {
+            logMissile(flight, "CARRIER_REMOVED", "callback or launcher removed its carrier");
+            flight.alive = false;
+        }
     }
 
     /** Only loaded impact chunks permit callbacks; cached obstacles elsewhere silently end flight. */
@@ -68,7 +73,7 @@ public final class ProjectileFlightManager {
         return trace((ServerLevel)entity.level(),from,to,launchShip,Math.max(.3,entity.getBbWidth()*.5),canHit);
     }
     private static HitResult trace(ServerLevel level, Vec3 from, Vec3 to, UUID launchShip, double radius, Predicate<Entity> canHit) {
-        BlockHitResult terrain = TerrainCollisionCache.get(level).clip(level, from, to);
+        BlockHitResult terrain = SpaceProjectileTerrain.clip(level, from, to);
         // Null context avoids constructing a Minecraft projectile merely to raycast Sable ships.
         ClipContext context = new ClipContext(from,to,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,(Entity)null);
         ClipContextExtension extension = (ClipContextExtension)(Object)context;
@@ -155,8 +160,12 @@ public final class ProjectileFlightManager {
         return entity;
     }
     private static void hit(ManagedProjectile flight, HitResult hit) {
+        if (!flight.alive) return; // A shield can terminate flight while a collision result is being resolved.
         // Callbacks, destruction sounds and terminal FX all originate at the precise contact, never the tick start.
         flight.position = hit.getLocation();
+        logMissile(flight, "COLLISION", hit instanceof BlockHitResult block
+                ? "block=" + block.getBlockPos().toShortString()
+                : "entity=" + ((EntityHitResult) hit).getEntity().getUUID());
         Entity entity = callback(flight);
         ((CachedFlightProjectile)entity).managedHit(hit);
         if (entity.isRemoved()) { flight.position = hit.getLocation(); flight.alive = false; }
@@ -172,6 +181,7 @@ public final class ProjectileFlightManager {
                 double step = Math.min(WarpProjecTileEntity.SPEED_PER_TICK,Math.max(0,flight.range-flight.traveled));
                 if (flight.velocity.lengthSqr() > 1E-10) {
                     flight.velocity = flight.velocity.normalize().scale(step);
+                    if (interceptBeforeMovement(flight, flight.velocity)) return false;
                     flight.position = flight.position.add(flight.velocity); flight.traveled += step;
                 }
                 if (flight.traveled >= flight.range-1E-6) {
@@ -179,31 +189,36 @@ public final class ProjectileFlightManager {
                 }
             } else {
                 Vec3 fuse = flight.kind == ManagedProjectile.Kind.MISSILE ? AbstractMissileEntity.guideManaged(flight) : null;
-                if (fuse != null) {
-                    flight.position = fuse;
-                    if (loadedPoint(flight,fuse))
-                        ((CachedFlightProjectile)callback(flight)).managedExpire();
-                    flight.alive = false;
-                } else {
-                    Vec3 end = flight.position.add(flight.velocity);
-                    try {
-                        HitResult result = trace(flight.level,flight.position,end,flight.launchShip,flight.radius,
-                                target -> target.canBeHitByProjectile() && (flight.owner == null || !flight.owner.equals(target.getUUID())));
-                        if (result instanceof BlockHitResult block && result.getType() == HitResult.Type.BLOCK
-                                && flight.level.getChunkSource().getChunkNow(block.getBlockPos().getX()>>4,block.getBlockPos().getZ()>>4) == null) {
-                            flight.position = block.getLocation();
-                            flight.alive = false; // No adapter, sound, explosion or ticket for an unloaded cached hit.
-                        } else if (result.getType() != HitResult.Type.MISS) hit(flight,result);
-                        if (flight.alive) {
-                            flight.position = end;
+                // Use post-guidance motion and intercept before tracing armor, entities or a proximity detonation.
+                // Trace the full approach before detonating a proximity fuse, including intervening ship armor.
+                Vec3 end = fuse == null ? flight.position.add(flight.velocity) : fuse;
+                if (interceptBeforeMovement(flight, end.subtract(flight.position))) return false;
+                try {
+                    HitResult result = trace(flight.level,flight.position,end,flight.launchShip,flight.radius,
+                            target -> target.canBeHitByProjectile() && (flight.owner == null || !flight.owner.equals(target.getUUID())));
+                    if (flight.kind != ManagedProjectile.Kind.MISSILE
+                            && result instanceof BlockHitResult block && result.getType() == HitResult.Type.BLOCK
+                            && flight.level.getChunkSource().getChunkNow(block.getBlockPos().getX()>>4,block.getBlockPos().getZ()>>4) == null) {
+                        flight.position = block.getLocation();
+                        flight.alive = false; // No adapter, sound, explosion or ticket for an unloaded cached hit.
+                    } else if (result.getType() != HitResult.Type.MISS) hit(flight,result);
+                    if (flight.alive) {
+                        flight.position = end;
+                        if (fuse != null) {
+                            // Missile detonation edits loaded blocks only, so empty world chunks cannot suppress it.
+                            logMissile(flight, "PROXIMITY", "continuous relative-motion fuse");
+                            ((CachedFlightProjectile) callback(flight)).managedExpire();
+                            flight.alive = false;
                         }
-                    } catch (TerrainCollisionCache.PendingRead pending) {
-                        // Local disk latency pauses position, never age and never the server thread.
                     }
+                } catch (TerrainCollisionCache.PendingRead pending) {
+                    // Local disk latency pauses position, never age and never the server thread.
                 }
             }
             if (expired && flight.alive) {
-                if (flight.kind != ManagedProjectile.Kind.WARP && loadedPoint(flight,flight.position))
+                logMissile(flight, "LIFETIME_EXPIRED", "configured flight age reached");
+                if (flight.kind == ManagedProjectile.Kind.MISSILE
+                        || flight.kind != ManagedProjectile.Kind.WARP && loadedPoint(flight,flight.position))
                     ((CachedFlightProjectile)callback(flight)).managedExpire();
                 flight.alive = false;
             }
@@ -211,6 +226,17 @@ public final class ProjectileFlightManager {
         if (!flight.alive || (flight.level.getServer().getTickCount() & 1) == 0) ProjectileVisualS2CPacket.send(flight,!flight.alive);
         return flight.alive;
     }
+    private static boolean interceptBeforeMovement(ManagedProjectile flight, Vec3 displacement) {
+        // All managed movement kinds use the same geometric rule, without shield-specific type exclusions.
+        var hit = com.kodu16.vsie.content.shield.ShieldPreflight.intercept(flight.level, flight.position, displacement);
+        if (hit == null) return false;
+        flight.position = hit.point();
+        logMissile(flight, "SHIELD_INTERCEPT", "shield consumed incoming flight before collision");
+        flight.alive = false;
+        ProjectileVisualS2CPacket.send(flight, true);
+        return true;
+    }
+
     public static void onServerTick(ServerTickEvent.Post event) {
         long performanceStart = com.kodu16.vsie.foundation.ServerPerformanceDiagnostics.start();
         try {
@@ -251,6 +277,23 @@ public final class ProjectileFlightManager {
         if (flights != null) for (var flight : flights.values())
             if (flight.alive && flight.level == serverPlayer.serverLevel()) ProjectileSpawnS2CPacket.send(flight,serverPlayer);
     }
+    /** Supply plain flights to the CIWS index without allocating temporary Minecraft entities. */
+    public static void visitCiws(ServerLevel level, java.util.function.Consumer<ManagedProjectile> visitor) {
+        var table = FLIGHTS.get(level.getServer());
+        if (table == null) return;
+        for (var flight : table.values()) {
+            if (flight.alive && flight.level == level && flight.kind != ManagedProjectile.Kind.WARP)
+                visitor.accept(flight);
+        }
+    }
+
+    /** The flight tick checks alive before guidance, collision, fuse and expiration callbacks. */
+    public static void interceptCiws(ManagedProjectile flight) {
+        if (!flight.alive) return;
+        flight.alive = false;
+        logMissile(flight, "CIWS_INTERCEPT", "intercepted before flight update");
+    }
+
     /** Shield entry point for projectiles no longer present in vanilla entity queries. */
     public static void intercept(ServerLevel level, Vec3 center, double radius,
                                  Predicate<com.kodu16.vsie.content.shield.ShieldInterception.Hit> consume) {
@@ -262,11 +305,24 @@ public final class ProjectileFlightManager {
         var flights = FLIGHTS.get(level.getServer());
         if (flights == null) return;
         flights.visit(flight -> {
-            if (!flight.alive || flight.level != level || flight.kind == ManagedProjectile.Kind.WARP) return;
-            // Preserve the existing managed-flight shield path; native parabola checks do not alter missile guidance.
+            if (!flight.alive || flight.level != level) return;
+            // The same one-tick entry calculation applies to every managed movement kind.
             var hit = com.kodu16.vsie.content.shield.ShieldInterception.findHit(flight.position,flight.velocity,center,centerMovement,radius);
-            if (hit != null && consume.test(hit)) { flight.position = hit.point(); flight.alive = false; }
+            if (hit != null && consume.test(hit)) {
+                flight.position = hit.point(); flight.alive = false;
+                logMissile(flight, "SHIELD_INTERCEPT", "shield forecast consumed incoming flight");
+                // Forecast interception also ends the visual stream in this tick, rather than on the next flight tick.
+                ProjectileVisualS2CPacket.send(flight, true);
+            }
         });
     }
     public static void onServerStopped(ServerStoppedEvent event) { FLIGHTS.remove(event.getServer()); CHECKED.clear(); }
+
+    private static void logMissile(ManagedProjectile flight, String event, String detail) {
+        if (flight.kind != ManagedProjectile.Kind.MISSILE) return;
+        // Lifecycle-only diagnostics distinguish impact, expiry and interception without per-tick log traffic.
+        MISSILE_LOGGER.info("[AeroIE Missile] event={} id={} age={} dimension={} world={} speedPerTick={} target={} detail={}",
+                event, flight.id, flight.lifetime.age(), flight.level.dimension().location(),
+                flight.position, flight.velocity.length(), flight.targetShip, detail);
+    }
 }

@@ -45,7 +45,7 @@ public final class CustomDeviceSelectorScreen extends CrispScreen {
         left = (width - panelWidth) / 2; top = (height - panelHeight) / 2;
         libraryWidth = Math.max(110, Math.min(220, panelWidth / 4));
         detailsWidth = Math.max(100, Math.min(180, panelWidth / 4));
-        catalog = CustomDefinitionFolders.scan();
+        catalog = CustomDefinitionFolders.scanForPlacement();
         refreshEntries();
         addRenderableWidget(Checkbox.builder(Component.translatable("screen.vsie.custom_definition_folder.show_other"), font)
                 .pos(left + 10, top + 60).selected(showOther).onValueChange((box, checked) -> {

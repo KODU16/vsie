@@ -31,12 +31,19 @@ public final class CustomDevicePointTransform {
 
     /** Shared pre-bone transform for server muzzle evaluation and the rendered model origin. */
     public static Matrix4f mountPose(CustomDeviceDefinition definition, String facing) {
-        Matrix4f pose = new Matrix4f().translation(0.5F, 0, 0.5F);
+        // Rotate around the block center, then remove the authored placement pivot.
+        Matrix4f pose = new Matrix4f().translation(0.5F, 0.5F, 0.5F);
         if ("turret".equals(definition.deviceType)) {
             TurretMountAxes.Mount mount = TurretMountAxes.mount(facing);
-            pose.translate(mount.translateX(), mount.translateY(), mount.translateZ())
-                    .rotateX((float) Math.toRadians(mount.rotateXDegrees()))
+            pose.rotateX((float) Math.toRadians(mount.rotateXDegrees()))
                     .rotateZ((float) Math.toRadians(mount.rotateZDegrees()));
+        } else if ("thruster".equals(definition.deviceType) || "decoration".equals(definition.deviceType)) {
+            // Authored OBJ +Z and native Gecko -Z share the ordinary part's placed facing/exhaust axis.
+            var direction=net.minecraft.core.Direction.byName(facing);
+            if(direction==null)direction=net.minecraft.core.Direction.NORTH;
+            if("thruster".equals(definition.deviceType))direction=direction.getOpposite();
+            pose.rotate(new org.joml.Quaternionf().rotationTo(0,0,definition.isGeckoAsset()?-1:1,
+                    direction.getStepX(),direction.getStepY(),direction.getStepZ()));
         } else {
             switch (facing) {
                 case "south" -> pose.rotateY((float) Math.PI);
@@ -46,11 +53,11 @@ public final class CustomDevicePointTransform {
                 case "down" -> pose.rotateX(-(float) Math.PI / 2);
                 default -> { }
             }
+            // Ordinary weapons face -Z; assembled meshes author their muzzle along +Z.
+            if("weapon".equals(definition.deviceType) && !definition.isGeckoAsset())pose.rotateY((float)Math.PI);
         }
-        if (!definition.isGeckoAsset()) {
-            float[] anchor = CustomDeviceAnchor.rootPivotOffset(definition);
-            pose.translate(anchor[0] - 0.5F, anchor[1], anchor[2] - 0.5F);
-        }
+        float[] anchor = CustomDeviceAnchor.rootPivotOffset(definition);
+        pose.translate(anchor[0] - 0.5F, anchor[1] - 0.5F, anchor[2] - 0.5F);
         return pose;
     }
 }

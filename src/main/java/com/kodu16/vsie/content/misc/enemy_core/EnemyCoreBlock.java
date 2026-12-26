@@ -120,6 +120,8 @@ public class EnemyCoreBlock extends HorizontalDirectionalBlock implements Entity
                 // Design count does not shrink when a linked thruster is destroyed.
                 buffer.writeVarInt(controller.getMaxEnemyThrusters());
                 buffer.writeVarInt(controller.getBoundEnemyThrusterCount());
+                // Open the motion page with the authoritative flight mode.
+                buffer.writeBoolean(controller.isLargeShipMode());
                 buffer.writeNbt(EnemyAiData.write(controller.getAiSettings()));
                 buffer.writeDouble(controller.getSkillEnergy());
                 for (double chance : controller.getCoreDrops().chances()) buffer.writeDouble(chance);

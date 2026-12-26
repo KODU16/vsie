@@ -58,6 +58,8 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
     private double spreadAngle = 1.0D;
     private int shotIntervalTicks = 2;
     private int burstShots = 10;
+    private boolean limitBurstPerAttack;
+    public boolean isLimitedToOneBurstPerAttack() { return limitBurstPerAttack; }
     private int remainingBurstShots;
     private boolean skillControlledBurst;
     private long nextAllowedShotGameTime;
@@ -96,7 +98,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
                 burstProjectileStack,
                 spreadAngle,
                 projectileSpeed, projectileLifetimeTicks,
-                burstAim.target(), burstAim.minimumAlignment()
+                burstAim.target(), burstAim.minimumAlignment(), burstAim.targetVelocity()
         );
         if (!fired) {
             core.logWeaponDiagnosticState(worldPosition, "PROJECTILE_SPAWN_FAILED");
@@ -115,6 +117,9 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
     }
 
     public boolean isReadyToStartBurst(long gameTime) {
+        long deadline = com.kodu16.vsie.content.misc.enemy_cannon.EnemyWeaponCooldown
+                .deadline(nextAllowedShotGameTime, gameTime, shotIntervalTicks);
+        if (deadline != nextAllowedShotGameTime) { nextAllowedShotGameTime = deadline; setChanged(); }
         return remainingBurstShots <= 0
                 && gameTime >= nextAllowedShotGameTime
                 && !projectileInventory.getStackInSlot(0).isEmpty();
@@ -222,6 +227,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
                 ? Math.clamp(tag.getInt("ShotIntervalTicks"), MIN_SHOT_INTERVAL_TICKS, MAX_SHOT_INTERVAL_TICKS) : 2;
         burstShots = tag.contains("BurstShots")
                 ? Math.clamp(tag.getInt("BurstShots"), MIN_BURST_SHOTS, MAX_BURST_SHOTS) : 10;
+        limitBurstPerAttack = tag.getBoolean("LimitBurstPerAttack");
         remainingBurstShots = Math.clamp(tag.getInt("RemainingBurstShots"), 0, MAX_BURST_SHOTS);
         skillControlledBurst = tag.getBoolean("SkillControlledBurst");
         nextAllowedShotGameTime = Math.max(0L, tag.getLong("NextAllowedShotGameTime"));
@@ -243,6 +249,7 @@ public class EnemyAutocannonBlockEntity extends BlockEntity implements MenuProvi
         tag.putDouble("SpreadAngle", spreadAngle);
         tag.putInt("ShotIntervalTicks", shotIntervalTicks);
         tag.putInt("BurstShots", burstShots);
+        tag.putBoolean("LimitBurstPerAttack", limitBurstPerAttack);
         tag.putInt("RemainingBurstShots", remainingBurstShots);
         tag.putBoolean("SkillControlledBurst", skillControlledBurst);
         tag.putLong("NextAllowedShotGameTime", nextAllowedShotGameTime);
